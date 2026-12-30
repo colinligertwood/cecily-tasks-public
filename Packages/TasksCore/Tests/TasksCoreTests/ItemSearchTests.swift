@@ -10,12 +10,12 @@ struct ItemSearchTests {
     let context: ModelContext
 
     init() throws {
-        context = ModelContext(try TasksSchema.container(at: nil))
+        context = try .inMemory()
     }
 
     @discardableResult
     func item(_ title: String, _ bucket: Bucket = .action, notes: String = "", file: String? = nil, modifiedDaysAgo: Double = 0) -> Item {
-        let item = Item(title: title, bucket: bucket)
+        let item = Item(title: title, list: bucket)
         context.insert(item)
         item.body = notes
         item.modifiedAt = Date(timeIntervalSinceReferenceDate: 800_000_000 - modifiedDaysAgo * 86400)
@@ -33,12 +33,24 @@ struct ItemSearchTests {
         Set(ItemSearch.results(all, query: query, filter: filter).flatMap { $0.results.map(\.item.title) })
     }
 
+    @Test func aListsFilterKeepsANoteWithEveryWordInItOrUnderIt() {
+        let manual = item("Boiler manual", .reference, notes: "Service every **autumn**")
+        let codes = item("Fault codes", .reference, file: "Worcester Bosch.pdf")
+        codes.parent = manual
+        let recipes = item("Recipes", .reference)
+        #expect(ItemSearch.matches(manual, words: "") && ItemSearch.matches(recipes, words: "  "))
+        #expect(ItemSearch.matches(manual, words: "boil AUT") && !ItemSearch.matches(recipes, words: "boil"))
+        #expect(ItemSearch.matches(manual, words: "bosch") && ItemSearch.matches(codes, words: "worc"))
+        #expect(!ItemSearch.matches(codes, words: "autumn"))
+    }
+
     func fill() {
         item("Dentist appointment")
         item("Renew passport", .someday, notes: "Needs a **photo** from the booth at the station")
         item("Café receipts", .reference, file: "Tax-Return 2026.pdf")
         item("Call the plumber", .waiting, notes: "- [ ] ask about the boiler")
         item("Plan the garden", .inbox, notes: "See [the seed catalogue](https://example.com/seeds)")
+        item("Send the report").promisedTo = ["Jo Lee", "Priya Shah"]
     }
 
     @Test(arguments: [
@@ -58,7 +70,9 @@ struct ItemSearchTests {
         ("seed catalogue", ["Plan the garden"]),
         ("example", []),
         ("https", []),
-        ("the", ["Renew passport", "Call the plumber", "Plan the garden"]),
+        ("the", ["Renew passport", "Call the plumber", "Plan the garden", "Send the report"]),
+        ("priya", ["Send the report"]),
+        ("sam", ["Call the plumber"]),
         ("   ", []),
         ("**", []),
     ])
@@ -136,5 +150,36 @@ struct ItemSearchTests {
             recent = RecentSearches.adding("search \(number)", to: recent)
         }
         #expect(recent.count == 10 && recent.first == "search 12" && recent.last == "search 3")
+    }
+
+    // MARK: Events
+
+    static let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+
+    func event(_ title: String, daysFromNow: Double, series: String = "") -> CalendarEvent {
+        let start = Self.now.addingTimeInterval(daysFromNow * 86400)
+        return CalendarEvent(
+            id: "\(title)-\(daysFromNow)", title: title, start: start, end: start.addingTimeInterval(3600), isAllDay: false, calendarID: "work",
+            reach: .initial, seriesID: series, isRecurring: !series.isEmpty, in: Calendar(identifier: .gregorian))
+    }
+
+    @Test func eventsAreFoundByEveryWordOfTheirTitles() {
+        let events = [event("Budget review", daysFromNow: 2), event("Team lunch", daysFromNow: 1), event("Review the budget", daysFromNow: 3)]
+        #expect(ItemSearch.events(events, query: "budg rev", now: Self.now).map(\.title) == ["Budget review", "Review the budget"])
+        #expect(ItemSearch.events(events, query: "  ", now: Self.now).isEmpty)
+    }
+
+    @Test func aRepeatingEventIsFoundOnceAtItsNextOccurrence() {
+        let events = [
+            event("Standup", daysFromNow: -1, series: "standup"), event("Standup", daysFromNow: 1, series: "standup"),
+            event("Standup", daysFromNow: 2, series: "standup"), event("Standup notes review", daysFromNow: 5),
+        ]
+        let found = ItemSearch.events(events, query: "standup", now: Self.now)
+        #expect(found.map(\.id) == ["Standup-1.0", "Standup notes review-5.0"])
+    }
+
+    @Test func aRepeatingEventThatsOverIsFoundAtItsLastOccurrence() {
+        let events = [event("Retro", daysFromNow: -3, series: "retro"), event("Retro", daysFromNow: -1, series: "retro")]
+        #expect(ItemSearch.events(events, query: "retro", now: Self.now).map(\.id) == ["Retro--1.0"])
     }
 }

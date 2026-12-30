@@ -20,6 +20,25 @@ extension ModelContext {
 }
 
 extension Item {
+    /// An item shown in `list`: one in Waiting is in Actions waiting for Sam, and one in the Trash
+    /// is in the Inbox, trashed now.
+    convenience init(title: String, list: Bucket) {
+        self.init(title: title, bucket: list)
+        switch list {
+        case .waiting: waitingOn = "Sam"
+        case .trash: trashedAt = .now
+        default: break
+        }
+    }
+
     /// Open in Actions' place.
     var isActive: Bool { status == .open && bucket == .action }
+}
+
+extension SubtaskRows {
+    /// Every task's subtasks nested under it, hidden ones too, and a subtask whose task isn't
+    /// listed on its own.
+    static var nested: SubtaskRows {
+        SubtaskRows(nests: true, standsAlone: true, today: LocalDate(2026, 10, 21), doneSince: .distantPast, showsHidden: true)
+    }
 }

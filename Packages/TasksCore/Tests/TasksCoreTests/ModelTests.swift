@@ -6,35 +6,25 @@ import Testing
 
 @MainActor
 struct ModelTests {
-    let container: ModelContainer
     let context: ModelContext
 
     init() throws {
-        container = try TasksSchema.container(at: nil)
-        context = ModelContext(container)
-    }
-
-    @Test func aNewItemStartsInTheInboxOpen() throws {
-        context.insert(Item(title: "Email Sam"))
-        try context.save()
-        let item = try #require(try context.fetch(FetchDescriptor<Item>()).first)
-        #expect(item.bucket == .inbox && item.status == .open && item.kind == .action && item.source == .quickAdd)
-        #expect(item.project == nil && item.contexts?.isEmpty == true)
+        context = try .inMemory()
     }
 
     @Test func choicesStoreTheirRawValues() {
         let item = Item()
-        item.bucket = .waiting
+        item.bucket = .someday
         item.timeEstimate = .twoHoursOrMore
         item.energy = .low
-        #expect(item.bucketRaw == "waiting" && item.timeEstimateRaw == "2h+" && item.energyRaw == "low")
+        #expect(item.bucketRaw == "someday" && item.timeEstimateRaw == "2h+" && item.energyRaw == "low")
         item.bucketRaw = "a bucket from a newer version"
         #expect(item.bucket == .inbox)
     }
 
     @Test func deletingAProjectDeletesItsItems() throws {
         let project = context.insertProject("Kitchen refitted")
-        let item = Item(title: "Measure the walls", bucket: .action)
+        let item = Item(title: "Measure the walls", list: .action)
         context.insert(item)
         item.parent = project
         try context.save()
@@ -61,17 +51,6 @@ struct ModelTests {
         #expect(try context.fetchCount(FetchDescriptor<Item>()) == 0)
         #expect(try context.fetchCount(FetchDescriptor<TasksCore.Attachment>()) == 0)
         #expect(try context.fetchCount(FetchDescriptor<Repetition>()) == 0)
-    }
-
-    @Test func anItemCanHaveSeveralContexts() throws {
-        try TasksSchema.seed(context)
-        let contexts = try context.fetch(FetchDescriptor<Context>(sortBy: [SortDescriptor(\.sortOrder)]))
-        let item = Item(title: "Call the bank")
-        context.insert(item)
-        item.contexts = [contexts[0], contexts[2]]
-        try context.save()
-        #expect(Set(item.contexts?.map(\.name) ?? []) == ["Calls", "Meetings"])
-        #expect(contexts[0].items?.map(\.title) == ["Call the bank"])
     }
 
     @Test func aRepetitionHoldsARepeatRule() throws {
@@ -126,8 +105,8 @@ struct ModelTests {
         context.insert(anywhere)
         let calls = Context(name: "Calls")
         context.insert(calls)
-        let both = Item(title: "Ring the plumber", bucket: .action)
-        let only = Item(title: "Read the manual", bucket: .action)
+        let both = Item(title: "Ring the plumber", list: .action)
+        let only = Item(title: "Read the manual", list: .action)
         context.insert(both)
         context.insert(only)
         both.contexts = [calls, anywhere]

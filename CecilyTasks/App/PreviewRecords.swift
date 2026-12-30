@@ -16,6 +16,7 @@ struct PreviewRecords: PreviewModifier {
         content
             .environment(context.model)
             .environment(context.model.cloudSync)
+            .environment(context.model.mainWindow)
             .modelContainer(context.model.container)
     }
 
@@ -48,18 +49,16 @@ struct PreviewRecords: PreviewModifier {
             $0.area = home
             $0.scheduledDate = today.storedDate
         }
-        item("Quote for the new boiler", .waiting) {
+        item("Quote for the new boiler", .action) {
             $0.waitingOn = "the heating engineer"
             $0.followUpDate = today.adding(days: 3).storedDate
         }
         item("Learn to sail", .someday)
         item("Wi-Fi and router", .reference) {
-            $0.kind = .note
             $0.area = home
             $0.body = "**Network:** Ashgrove"
         }
-        item("Old broadband offer", .trash) {
-            $0.trashedFrom = .someday
+        item("Old broadband offer", .someday) {
             $0.trashedAt = .now
         }
 

@@ -7,10 +7,16 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0000000000000000000000C2 /* Share.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 000000000000000000000140 /* Share.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		0000000000000000000000E1 /* TasksCore in Frameworks */ = {isa = PBXBuildFile; productRef = 0000000000000000000000E2 /* TasksCore */; };
+		0000000000000000000000F1 /* CecilyKit in Frameworks */ = {isa = PBXBuildFile; productRef = 0000000000000000000000F2 /* CecilyKit */; };
 		0000000000000000000000A1 /* TasksCore in Frameworks */ = {isa = PBXBuildFile; productRef = 0000000000000000000000A2 /* TasksCore */; };
 		0000000000000000000000B1 /* TasksCore in Frameworks */ = {isa = PBXBuildFile; productRef = 0000000000000000000000B2 /* TasksCore */; };
 		0000000000000000000000C1 /* Share.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 000000000000000000000140 /* Share.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		0000000000000000000000C3 /* CecilyKit in Frameworks */ = {isa = PBXBuildFile; productRef = 0000000000000000000000C4 /* CecilyKit */; };
 		0000000000000000000000D1 /* CecilyKit in Frameworks */ = {isa = PBXBuildFile; productRef = 0000000000000000000000D2 /* CecilyKit */; };
+		00000000000000000000A101 /* Markdown in Frameworks */ = {isa = PBXBuildFile; productRef = 00000000000000000000A102 /* Markdown */; };
+		00000000000000000000A111 /* Markdown in Frameworks */ = {isa = PBXBuildFile; productRef = 00000000000000000000A112 /* Markdown */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -28,6 +34,13 @@
 			remoteGlobalIDString = 000000000000000100000000;
 			remoteInfo = CecilyTasks;
 		};
+		000000000000000470000000 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000000 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 000000000000000300000000;
+			remoteInfo = Share;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -40,12 +53,22 @@
 			);
 			name = "Embed Foundation Extensions";
 		};
+		000000000000000450000000 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			dstPath = "";
+			dstSubfolder = PlugIns;
+			files = (
+				0000000000000000000000C2 /* Share.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		000000000000000000000120 /* Cecily Tasks.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Cecily Tasks.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000130 /* CecilyTasksTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CecilyTasksTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000140 /* Share.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = Share.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000160 /* Cecily Tasks.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Cecily Tasks.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000150 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -65,6 +88,16 @@
 			path = Share;
 			sourceTree = "<group>";
 		};
+		000000000000000000000013 /* Shared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		000000000000000000000014 /* Phone */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Phone;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -73,6 +106,7 @@
 			files = (
 				0000000000000000000000A1 /* TasksCore in Frameworks */,
 				0000000000000000000000D1 /* CecilyKit in Frameworks */,
+				00000000000000000000A111 /* Markdown in Frameworks */,
 			);
 		};
 		000000000000000230000000 /* Frameworks */ = {
@@ -84,6 +118,15 @@
 			isa = PBXFrameworksBuildPhase;
 			files = (
 				0000000000000000000000B1 /* TasksCore in Frameworks */,
+				0000000000000000000000C3 /* CecilyKit in Frameworks */,
+			);
+		};
+		000000000000000430000000 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+				0000000000000000000000E1 /* TasksCore in Frameworks */,
+				0000000000000000000000F1 /* CecilyKit in Frameworks */,
+				00000000000000000000A101 /* Markdown in Frameworks */,
 			);
 		};
 /* End PBXFrameworksBuildPhase section */
@@ -95,6 +138,8 @@
 				000000000000000000000150 /* Signing.xcconfig */,
 				000000000000000000000010 /* CecilyTasks */,
 				000000000000000000000012 /* Share */,
+				000000000000000000000014 /* Phone */,
+				000000000000000000000013 /* Shared */,
 				000000000000000000000011 /* CecilyTasksTests */,
 				000000000000000000000020 /* Products */,
 			);
@@ -106,6 +151,7 @@
 				000000000000000000000120 /* Cecily Tasks.app */,
 				000000000000000000000130 /* CecilyTasksTests.xctest */,
 				000000000000000000000140 /* Share.appex */,
+				000000000000000000000160 /* Cecily Tasks.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -129,11 +175,13 @@
 			);
 			fileSystemSynchronizedGroups = (
 				000000000000000000000010 /* CecilyTasks */,
+				000000000000000000000013 /* Shared */,
 			);
 			name = CecilyTasks;
 			packageProductDependencies = (
 				0000000000000000000000A2 /* TasksCore */,
 				0000000000000000000000D2 /* CecilyKit */,
+				00000000000000000000A112 /* Markdown */,
 			);
 			productName = CecilyTasks;
 			productReference = 000000000000000000000120 /* Cecily Tasks.app */;
@@ -176,10 +224,39 @@
 			name = Share;
 			packageProductDependencies = (
 				0000000000000000000000B2 /* TasksCore */,
+				0000000000000000000000C4 /* CecilyKit */,
 			);
 			productName = Share;
 			productReference = 000000000000000000000140 /* Share.appex */;
 			productType = "com.apple.product-type.app-extension";
+		};
+		000000000000000400000000 /* CecilyTasksPhone */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000410000000 /* Build configuration list for PBXNativeTarget "CecilyTasksPhone" */;
+			buildPhases = (
+				000000000000000420000000 /* Sources */,
+				000000000000000430000000 /* Frameworks */,
+				000000000000000440000000 /* Resources */,
+				000000000000000450000000 /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				000000000000000460000000 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				000000000000000000000014 /* Phone */,
+				000000000000000000000013 /* Shared */,
+			);
+			name = CecilyTasksPhone;
+			packageProductDependencies = (
+				0000000000000000000000E2 /* TasksCore */,
+				0000000000000000000000F2 /* CecilyKit */,
+				00000000000000000000A102 /* Markdown */,
+			);
+			productName = CecilyTasksPhone;
+			productReference = 000000000000000000000160 /* Cecily Tasks.app */;
+			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
 
@@ -201,6 +278,9 @@
 					000000000000000300000000 = {
 						CreatedOnToolsVersion = 27.0;
 					};
+					000000000000000400000000 = {
+						CreatedOnToolsVersion = 27.0;
+					};
 				};
 			};
 			buildConfigurationList = 000000000000000010000000 /* Build configuration list for PBXProject "CecilyTasks" */;
@@ -215,6 +295,7 @@
 			packageReferences = (
 				0000000000000000000000A3 /* XCLocalSwiftPackageReference "Packages/TasksCore" */,
 				0000000000000000000000D3 /* XCRemoteSwiftPackageReference "Cecily-kit" */,
+				00000000000000000000A103 /* XCRemoteSwiftPackageReference "swift-markdown" */,
 			);
 			preferredProjectObjectVersion = 90;
 			productRefGroup = 000000000000000000000020 /* Products */;
@@ -224,6 +305,7 @@
 				000000000000000100000000 /* CecilyTasks */,
 				000000000000000200000000 /* CecilyTasksTests */,
 				000000000000000300000000 /* Share */,
+				000000000000000400000000 /* CecilyTasksPhone */,
 			);
 		};
 /* End PBXProject section */
@@ -240,6 +322,11 @@
 			);
 		};
 		000000000000000340000000 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			files = (
+			);
+		};
+		000000000000000440000000 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			files = (
 			);
@@ -262,6 +349,11 @@
 			files = (
 			);
 		};
+		000000000000000420000000 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+			);
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -274,6 +366,11 @@
 			isa = PBXTargetDependency;
 			target = 000000000000000100000000 /* CecilyTasks */;
 			targetProxy = 000000000000000260000000 /* PBXContainerItemProxy */;
+		};
+		000000000000000460000000 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 000000000000000300000000 /* Share */;
+			targetProxy = 000000000000000470000000 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -334,7 +431,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -395,7 +492,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PROJECT_UNIQUE_VALUE = CT20OCT26;
@@ -409,9 +506,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				AUTOMATION_APPLE_EVENTS = NO;
-				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = "CecilyTasks-iOS.entitlements";
-				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = "CecilyTasks-iOS.entitlements";
-				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = CecilyTasks.entitlements;
+				CODE_SIGN_ENTITLEMENTS = CecilyTasks.entitlements;
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
@@ -426,33 +521,21 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "Cecily Tasks";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
-				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
-				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
-				"INFOPLIST_KEY_UILaunchScreen_Generation[sdk=iphoneos*]" = YES;
-				"INFOPLIST_KEY_UILaunchScreen_Generation[sdk=iphonesimulator*]" = YES;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
-				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
-				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.1;
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				MARKETING_VERSION = 1.35.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ligertwood.cecily.tasks;
 				PRODUCT_MODULE_NAME = CecilyTasks;
 				PRODUCT_NAME = "Cecily Tasks";
-				SDKROOT = auto;
+				SDKROOT = macosx;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
-				SUPPORTS_MACCATALYST = NO;
-				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTED_PLATFORMS = macosx;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 6.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
@@ -461,9 +544,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				AUTOMATION_APPLE_EVENTS = NO;
-				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = "CecilyTasks-iOS.entitlements";
-				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = "CecilyTasks-iOS.entitlements";
-				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = CecilyTasks.entitlements;
+				CODE_SIGN_ENTITLEMENTS = CecilyTasks.entitlements;
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
@@ -478,33 +559,21 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "Cecily Tasks";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
-				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
-				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
-				"INFOPLIST_KEY_UILaunchScreen_Generation[sdk=iphoneos*]" = YES;
-				"INFOPLIST_KEY_UILaunchScreen_Generation[sdk=iphonesimulator*]" = YES;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
-				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
-				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.1;
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				MARKETING_VERSION = 1.35.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ligertwood.cecily.tasks;
 				PRODUCT_MODULE_NAME = CecilyTasks;
 				PRODUCT_NAME = "Cecily Tasks";
-				SDKROOT = auto;
+				SDKROOT = macosx;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
-				SUPPORTS_MACCATALYST = NO;
-				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTED_PLATFORMS = macosx;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 6.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};
@@ -515,19 +584,17 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.1;
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				MARKETING_VERSION = 1.35.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ligertwood.cecily.tasks.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = auto;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 6.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Cecily Tasks.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Cecily Tasks";
 			};
 			name = Debug;
@@ -539,19 +606,17 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.1;
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				MARKETING_VERSION = 1.35.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ligertwood.cecily.tasks.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = auto;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 6.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Cecily Tasks.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Cecily Tasks";
 			};
 			name = Release;
@@ -580,8 +645,8 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../../../Frameworks",
 				);
-				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.1;
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				MARKETING_VERSION = 1.35.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ligertwood.cecily.tasks.Share;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = auto;
@@ -622,8 +687,8 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../../../Frameworks",
 				);
-				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.1;
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				MARKETING_VERSION = 1.35.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ligertwood.cecily.tasks.Share;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = auto;
@@ -637,6 +702,82 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		000000000000000411000000 /* Debug configuration for PBXNativeTarget "CecilyTasksPhone" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = CecilyTasksPhone.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Phone-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Cecily Tasks";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
+				MARKETING_VERSION = 1.35.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ligertwood.cecily.tasks;
+				PRODUCT_MODULE_NAME = CecilyTasksPhone;
+				PRODUCT_NAME = "Cecily Tasks";
+				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		000000000000000412000000 /* Release configuration for PBXNativeTarget "CecilyTasksPhone" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = CecilyTasksPhone.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Phone-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Cecily Tasks";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
+				MARKETING_VERSION = 1.35.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ligertwood.cecily.tasks;
+				PRODUCT_MODULE_NAME = CecilyTasksPhone;
+				PRODUCT_NAME = "Cecily Tasks";
+				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Release;
 		};
@@ -675,6 +816,14 @@
 			);
 			defaultConfigurationName = Release;
 		};
+		000000000000000410000000 /* Build configuration list for PBXNativeTarget "CecilyTasksPhone" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				000000000000000411000000 /* Debug configuration for PBXNativeTarget "CecilyTasksPhone" */,
+				000000000000000412000000 /* Release configuration for PBXNativeTarget "CecilyTasksPhone" */,
+			);
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -690,7 +839,15 @@
 			repositoryURL = "https://github.com/colinligertwood/cecily-kit-public.git";
 			requirement = {
 				kind = upToNextMinorVersion;
-				minimumVersion = 0.2.0;
+				minimumVersion = 0.9.0;
+			};
+		};
+		00000000000000000000A103 /* XCRemoteSwiftPackageReference "swift-markdown" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/swiftlang/swift-markdown";
+			requirement = {
+				kind = upToNextMinorVersion;
+				minimumVersion = 0.9.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
@@ -704,10 +861,34 @@
 			isa = XCSwiftPackageProductDependency;
 			productName = TasksCore;
 		};
+		0000000000000000000000C4 /* CecilyKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 0000000000000000000000D3 /* XCRemoteSwiftPackageReference "Cecily-kit" */;
+			productName = CecilyKit;
+		};
 		0000000000000000000000D2 /* CecilyKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 0000000000000000000000D3 /* XCRemoteSwiftPackageReference "Cecily-kit" */;
 			productName = CecilyKit;
+		};
+		0000000000000000000000E2 /* TasksCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = TasksCore;
+		};
+		0000000000000000000000F2 /* CecilyKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 0000000000000000000000D3 /* XCRemoteSwiftPackageReference "Cecily-kit" */;
+			productName = CecilyKit;
+		};
+		00000000000000000000A102 /* Markdown */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 00000000000000000000A103 /* XCRemoteSwiftPackageReference "swift-markdown" */;
+			productName = Markdown;
+		};
+		00000000000000000000A112 /* Markdown */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 00000000000000000000A103 /* XCRemoteSwiftPackageReference "swift-markdown" */;
+			productName = Markdown;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

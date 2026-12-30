@@ -8,17 +8,15 @@ import Testing
 /// above, and out of their task.
 @MainActor
 struct ArrangingTests {
-    let container: ModelContainer
     let context: ModelContext
     /// A, B and C at the top, with B1, B2 and B3 under B.
     let items: [Item]
 
     init() throws {
-        container = try TasksSchema.container(at: nil)
-        context = ModelContext(container)
+        context = try .inMemory()
         let context = context
         func item(_ title: String, _ order: Int, under parent: Item? = nil) -> Item {
-            let item = Item(title: title, bucket: .action)
+            let item = Item(title: title, list: .action)
             context.insert(item)
             item.parent = parent
             item.sortOrder = Double(order)
@@ -28,7 +26,7 @@ struct ArrangingTests {
         items = [item("A", 0), b, item("C", 2), item("B1", 0, under: b), item("B2", 1, under: b), item("B3", 2, under: b)]
     }
 
-    var rows: [ListRow] { ListRow.rows(items.sorted(by: Item.inListOrder), doneSince: nil) }
+    var rows: [ListRow] { ListRow.rows(items.sorted(by: Item.inListOrder), subtasks: .nested) }
 
     /// The rows as an outline: each title after a dash for each level it's nested.
     var outline: [String] { rows.map { String(repeating: "-", count: $0.depth) + $0.item.title } }
@@ -75,11 +73,11 @@ struct ArrangingTests {
     }
 
     @Test func aRowAtTheTopComesOutOfItsTaskWhereItIs() throws {
-        let outer = Item(title: "House", bucket: .action)
+        let outer = Item(title: "House", list: .action)
         context.insert(outer)
         let b = items(["B"])[0]
         b.parent = outer
-        let shown = ListRow.rows(items(["A", "B1", "C"]), doneSince: nil)
+        let shown = ListRow.rows(items(["A", "B1", "C"]), subtasks: .nested)
         #expect(shown.allSatisfy { !$0.isSubItem })
         _ = try #require(Clarifier.arrange(items(["B1"]), .outOfTask, in: shown))
         #expect(items(["B1"])[0].parent === outer)
@@ -94,12 +92,12 @@ struct ArrangingTests {
     /// A, B, C and D in that order, in two parts: A and C, and B and D.
     func parts() -> (items: [Item], sections: [[ListRow]]) {
         let made = ["A", "B", "C", "D"].enumerated().map { index, title in
-            let item = Item(title: title, bucket: .action)
+            let item = Item(title: title, list: .action)
             context.insert(item)
             item.sortOrder = Double(index)
             return item
         }
-        return (made, [ListRow.rows([made[0], made[2]], doneSince: nil), ListRow.rows([made[1], made[3]], doneSince: nil)])
+        return (made, [ListRow.rows([made[0], made[2]], subtasks: .nested), ListRow.rows([made[1], made[3]], subtasks: .nested)])
     }
 
     func order(_ items: [Item]) -> [String] {
@@ -112,22 +110,99 @@ struct ArrangingTests {
         #expect(order(items) == ["A", "B", "C", "D"])
     }
 
-    @Test func aRowDroppedInOnePartKeepsTheOtherPartsOrder() throws {
-        let (items, sections) = parts()
-        _ = try #require(Clarifier.place([items[3]], at: 0, in: sections[1], of: sections))
-        #expect(order(items) == ["A", "D", "B", "C"])
+    /// A move of one of A, B, C and D within its part.
+    enum PartMove: Sendable {
+        case drop(item: Int, at: Int, part: Int)
+        case down(item: Int, part: Int)
     }
 
-    @Test func aRowDroppedAtAPartsEndGoesJustAfterItsLast() throws {
+    @Test(
+        arguments: [
+            (PartMove.drop(item: 3, at: 0, part: 1), ["A", "D", "B", "C"]),
+            (.drop(item: 1, at: 2, part: 0), ["A", "C", "B", "D"]),
+            (.down(item: 0, part: 0), ["B", "C", "A", "D"]),
+        ])
+    func aRowMovedInOnePartKeepsTheOtherPartsOrder(move: PartMove, expected: [String]) throws {
         let (items, sections) = parts()
-        _ = try #require(Clarifier.place([items[1]], at: 2, in: sections[0], of: sections))
-        #expect(order(items) == ["A", "C", "B", "D"])
+        switch move {
+        case .drop(let item, let at, let part):
+            _ = try #require(Clarifier.place([items[item]], at: at, in: sections[part], of: sections))
+        case .down(let item, let part):
+            _ = try #require(Clarifier.arrange([items[item]], .down, in: sections[part], order: ListRow.order(sections)))
+        }
+        #expect(order(items) == expected)
     }
 
-    @Test func aRowMovedDownInOnePartKeepsTheOtherPartsOrder() throws {
-        let (items, sections) = parts()
-        _ = try #require(Clarifier.arrange([items[0]], .down, in: sections[0], order: ListRow.order(sections)))
-        #expect(order(items) == ["B", "C", "A", "D"])
+    /// A, with B and C under it, then D; the rows show B and C nested under A.
+    func nested() -> (items: [Item], rows: [ListRow]) {
+        let made = ["A", "B", "C", "D"].enumerated().map { index, title in
+            let item = Item(title: title, list: .action)
+            context.insert(item)
+            item.sortOrder = Double(index)
+            return item
+        }
+        made[1].parent = made[0]
+        made[2].parent = made[0]
+        return (made, ListRow.rows(made, subtasks: .nested))
+    }
+
+    @Test(arguments: [3, 4])
+    func aNestedSubtaskDroppedAmongTheTopRowsComesOutOfItsTask(index: Int) throws {
+        let (items, rows) = nested()
+        #expect(rows.map(\.depth) == [0, 1, 1, 0])
+        let placed = try #require(Clarifier.place([items[1]], at: index, in: rows, of: [rows]))
+        #expect(placed.separated && items[1].parent == nil && items[2].parent === items[0])
+        let top = items.filter { $0.parent == nil }.sorted(by: Item.inListOrder).map(\.title)
+        #expect(top == (index == 3 ? ["A", "B", "D"] : ["A", "D", "B"]))
+        Clarifier.undo(placed.undo, in: context)
+        #expect(items[1].parent === items[0])
+    }
+
+    /// A drop of a subtask of A that leaves it under A.
+    struct SubtaskDrop: CustomTestStringConvertible, Sendable {
+        let testDescription: String
+        /// Which of A, B, C and D the rows show, nested.
+        let shown: [Int]
+        let moving: Int
+        let at: Int
+        let inItsTasksOwnList: Bool
+    }
+
+    @Test(arguments: [
+        SubtaskDrop(testDescription: "among its task's rows", shown: [0, 1, 2, 3], moving: 2, at: 1, inItsTasksOwnList: false),
+        SubtaskDrop(testDescription: "shown by itself, among the top rows", shown: [1, 3], moving: 1, at: 2, inItsTasksOwnList: false),
+        SubtaskDrop(testDescription: "among the top rows of its task's own list", shown: [0, 1, 2, 3], moving: 1, at: 3, inItsTasksOwnList: true),
+    ])
+    func aSubtaskPlacedWhereItsTaskIsStaysUnderIt(drop: SubtaskDrop) throws {
+        let (items, _) = nested()
+        let rows = ListRow.rows(drop.shown.map { items[$0] }, subtasks: .nested)
+        let placed = Clarifier.place([items[drop.moving]], at: drop.at, in: rows, of: [rows], project: drop.inItsTasksOwnList ? items[0] : nil)
+        #expect(try #require(placed).separated == false && items[drop.moving].parent === items[0])
+    }
+
+    @Test(
+        arguments: [
+            (["B3"], 2, ["A", "B", "-B3", "-B1", "-B2", "C"]),
+            (["B1"], 4, ["A", "B", "-B2", "-B1", "-B3", "C"]),
+            (["B2", "B3"], 2, ["A", "B", "-B2", "-B3", "-B1", "C"]),
+            (["A"], 2, ["B", "-A", "-B1", "-B2", "-B3", "C"]),
+            (["C"], 3, ["A", "B", "-B1", "-C", "-B2", "-B3"]),
+            (["C", "B3"], 2, ["A", "B", "-C", "-B3", "-B1", "-B2"]),
+        ])
+    func rowsDroppedAmongATasksSubtasksGoUnderItThere(moving: [String], at index: Int, expected: [String]) throws {
+        let before = outline
+        let rows = rows
+        let placed = try #require(Clarifier.place(items(moving), at: index, in: rows, of: [rows]))
+        #expect(!placed.separated)
+        #expect(outline == expected)
+        Clarifier.undo(placed.undo, in: context)
+        #expect(outline == before)
+    }
+
+    @Test(arguments: [3, 4])
+    func aSubtaskDroppedNextToItselfChangesNothing(index: Int) {
+        let rows = rows
+        #expect(Clarifier.place(items(["B2"]), at: index, in: rows, of: [rows]) == nil)
     }
 
     // MARK: Actions' groups
@@ -144,6 +219,17 @@ struct ArrangingTests {
         #expect(!Clarifier.regroup([item], from: .context(errands), to: .context(errands)), "already there")
         #expect(Clarifier.regroup([item], from: .context(home), to: .noContext))
         #expect((item.contexts ?? []).isEmpty)
+    }
+
+    @Test func aRowDroppedOnAnotherPersonIsForThem() {
+        let item = items(["A"])[0]
+        item.promisedTo = ["Sam"]
+        #expect(Clarifier.regroup([item], from: .noPerson, to: .person("Priya")))
+        #expect(item.promisedTo == ["Sam", "Priya"])
+        #expect(Clarifier.regroup([item], from: .person("Sam"), to: .person("Jo")))
+        #expect(item.promisedTo == ["Priya", "Jo"], "out of the group it came from, into the one it went to")
+        #expect(Clarifier.regroup([item], from: .person("Priya"), to: .noPerson))
+        #expect(item.promisedTo.isEmpty)
     }
 
     @Test func aRowDroppedInAnotherAreaOrTaskMovesThere() {

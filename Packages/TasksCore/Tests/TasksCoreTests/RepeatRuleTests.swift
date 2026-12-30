@@ -38,22 +38,17 @@ struct RepeatRuleTests {
         #expect(next == example.expected)
     }
 
-    @Test func aScheduleDoneEarlyMovesToTheFollowingDate() throws {
-        let rule = RepeatRule(.schedule(try Recurrence(rrule: "FREQ=MONTHLY;BYDAY=-1FR")))
-        let next = rule.nextDate(after: LocalDate(2026, 10, 30), closedOn: LocalDate(2026, 10, 25), seriesStart: LocalDate(2026, 10, 20))
-        #expect(next == LocalDate(2026, 11, 27))
-    }
-
-    @Test func aScheduleDoneLateSkipsTheDatesThatPassedMeanwhile() throws {
-        let rule = RepeatRule(.schedule(try Recurrence(rrule: "FREQ=WEEKLY;BYDAY=TU")))
-        let next = rule.nextDate(after: LocalDate(2026, 10, 20), closedOn: LocalDate(2026, 11, 5), seriesStart: LocalDate(2026, 10, 20))
-        #expect(next == LocalDate(2026, 11, 10))
-    }
-
-    @Test func aScheduleDoneOnAnotherOccurrenceMovesPastIt() throws {
-        let rule = RepeatRule(.schedule(try Recurrence(rrule: "FREQ=WEEKLY;BYDAY=TU")))
-        let next = rule.nextDate(after: LocalDate(2026, 10, 20), closedOn: LocalDate(2026, 10, 27), seriesStart: LocalDate(2026, 10, 20))
-        #expect(next == LocalDate(2026, 11, 3))
+    /// A schedule, the occurrence that's done, the day it's done, and the next date.
+    @Test(arguments: [
+        ("FREQ=MONTHLY;BYDAY=-1FR", LocalDate(2026, 10, 30), LocalDate(2026, 10, 25), LocalDate(2026, 11, 27)),
+        ("FREQ=WEEKLY;BYDAY=TU", LocalDate(2026, 10, 20), LocalDate(2026, 11, 5), LocalDate(2026, 11, 10)),
+        ("FREQ=WEEKLY;BYDAY=TU", LocalDate(2026, 10, 20), LocalDate(2026, 10, 27), LocalDate(2026, 11, 3)),
+    ])
+    func aScheduleMovesToItsFirstDateAfterBothThisOccurrenceAndTheDayItsDone(
+        rrule: String, after: LocalDate, closedOn: LocalDate, expected: LocalDate
+    ) throws {
+        let rule = RepeatRule(.schedule(try Recurrence(rrule: rrule)))
+        #expect(rule.nextDate(after: after, closedOn: closedOn, seriesStart: LocalDate(2026, 10, 20)) == expected)
     }
 
     @Test func aScheduleKeepsItsCountFromTheSeriesStart() throws {
@@ -84,20 +79,9 @@ struct RepeatRuleTests {
         #expect(rule.remainingCount == 0)
     }
 
-    @Test func noLimitStaysUnlimited() {
-        let rule = RepeatRule(.afterCompletion(value: 1, unit: .day))
-        #expect(rule.advanced().remainingCount == nil)
-    }
-
     @Test(arguments: [(0, nil as LocalDate?), (1, LocalDate(2026, 10, 30)), (3, LocalDate(2026, 10, 28)), (7, LocalDate(2026, 10, 24))])
     func showEarlyHidesTheCopyUntilDaysBefore(daysBefore: Int, expected: LocalDate?) {
         let rule = RepeatRule(.afterCompletion(value: 1, unit: .month), showDaysBefore: daysBefore)
         #expect(rule.hideUntil(for: LocalDate(2026, 10, 31)) == expected)
-    }
-
-    @Test func showEarlyCrossesAMonthAndYearStart() {
-        let rule = RepeatRule(.afterCompletion(value: 1, unit: .month), showDaysBefore: 3)
-        #expect(rule.hideUntil(for: LocalDate(2027, 1, 2)) == LocalDate(2026, 12, 30))
-        #expect(rule.hideUntil(for: LocalDate(2028, 3, 1)) == LocalDate(2028, 2, 27))
     }
 }

@@ -230,6 +230,9 @@ public final class TasksSync: SyncEngineDelegate {
         let history: [DefaultHistoryTransaction]
         do {
             history = try context.fetchHistory(descriptor)
+        } catch let error as SwiftDataError where error == .historyTokenExpired {
+            recordAfterLostHistory(context)
+            return
         } catch {
             report("Couldn't read the changes", error)
             return
@@ -266,6 +269,27 @@ public final class TasksSync: SyncEngineDelegate {
         let writing = ModelContext(container)
         commit(writing) { apply(outcome, context: writing) }
     }
+
+    /// When the store's history no longer reaches where sync last read, what was saved since can't
+    /// be read: every object is recorded as it is now, so whatever differs from the server's copy
+    /// is sent, apart from built-in records nobody has changed, and sync reads on from the latest
+    /// save. What was deleted then left no trace, so it stays on the server and other devices, and
+    /// the person is told.
+    private func recordAfterLostHistory(_ context: ModelContext) {
+        var outcome = SyncOutcome()
+        for model in SyncModels.all {
+            record(model, ids: nil, context: context, outcome: &outcome, skipUntouchedSeeds: true)
+        }
+        historyToken = (try? context.fetchHistory(HistoryDescriptor<DefaultHistoryTransaction>()))?.last?.token
+        log.notice("The store's history no longer reaches where sync last read; recorded every record as it is now")
+        let writing = ModelContext(container)
+        commit(writing) { apply(outcome, context: writing) }
+        problem?(Self.lostHistoryWords)
+    }
+
+    /// What the person is told when sync couldn't read what was saved on this device.
+    public static let lostHistoryWords =
+        "Some changes made here couldn't be read; they've been sent, but anything deleted here then may still be on your other devices."
 
     /// Records objects as they are now: those with these identifiers, or all of them.
     private func record<T: SyncModel>(

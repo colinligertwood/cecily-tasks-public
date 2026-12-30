@@ -7,29 +7,10 @@ import Testing
 @MainActor
 struct AreasAndContextsTests {
     static let now = Date(timeIntervalSince1970: 2_000_000)
-    let container: ModelContainer
     let context: ModelContext
 
     init() throws {
-        container = try TasksSchema.container(at: nil)
-        context = ModelContext(container)
-        try TasksSchema.seed(context)
-    }
-
-    @Test func namesAndHidingSetModifiedAtOnlyOnAChange() throws {
-        let area = Area(name: "Home")
-        area.modifiedAt = .distantPast
-        context.insert(area)
-        area.setName("Home", at: Self.now)
-        #expect(area.modifiedAt == .distantPast)
-        area.setName("House", at: Self.now)
-        #expect(area.name == "House" && area.modifiedAt == Self.now)
-        let calls = try #require(try context.fetch(FetchDescriptor<Context>()).first { $0.name == "Calls" })
-        calls.setHidden(false, at: Self.now)
-        #expect(calls.modifiedAt != Self.now)
-        calls.setHidden(true, at: Self.now)
-        calls.setName("Phone", at: Self.now)
-        #expect(calls.isHidden && calls.name == "Phone" && calls.modifiedAt == Self.now)
+        context = try .inMemory(seeded: true)
     }
 
     @Test func puttingInOrderNumbersAndMarksWhatMoved() {
@@ -50,7 +31,7 @@ struct AreasAndContextsTests {
         context.insert(area)
         let project = context.insertProject("Kitchen")
         project.area = area
-        let item = Item(title: "Fix the gate", bucket: .action)
+        let item = Item(title: "Fix the gate", list: .action)
         context.insert(item)
         item.area = area
         try context.save()
@@ -64,8 +45,8 @@ struct AreasAndContextsTests {
     @Test func deletingAContextTakesItOffItsItemsButABuiltInStays() throws {
         let garden = Context(name: "Garden")
         context.insert(garden)
-        let calls = try #require(try context.fetch(FetchDescriptor<Context>()).first { $0.name == "Calls" })
-        let item = Item(title: "Plant bulbs", bucket: .action)
+        let calls = try context.context(named: "Calls")
+        let item = Item(title: "Plant bulbs", list: .action)
         context.insert(item)
         item.contexts = [garden, calls]
         try context.save()

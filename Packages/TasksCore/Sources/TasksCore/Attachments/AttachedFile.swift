@@ -36,11 +36,41 @@ public struct AttachedFile: Sendable, Equatable {
         return try AttachedFile(name: url.lastPathComponent, contentType: type.identifier, data: Data(contentsOf: url))
     }
 
+    /// Reads the files at `urls`, each with its thumbnail, reaching a file outside the app's own
+    /// folders through its security scope: the files read, and what's said about each one that
+    /// couldn't be.
+    public static func read(_ urls: [URL]) async -> (files: [AttachedFile], problems: [String]) {
+        var files: [AttachedFile] = []
+        var problems: [String] = []
+        for url in urls {
+            let isScoped = url.startAccessingSecurityScopedResource()
+            do {
+                var file = try read(url)
+                file.thumbnail = await Thumbnail.make(for: url)
+                files.append(file)
+            } catch {
+                problems.append(message(for: error))
+            }
+            if isScoped { url.stopAccessingSecurityScopedResource() }
+        }
+        return (files, problems)
+    }
+
+    /// The name of a photo taken or a document scanned at `date`, such as
+    /// "Photo 8 Nov 2026 at 08.40.heic" for `kind` "Photo" and `pathExtension` "heic".
+    public static func name(_ kind: String, at date: Date, pathExtension: String, in timeZone: TimeZone = .current) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "d MMM yyyy 'at' HH.mm"
+        return "\(kind) \(formatter.string(from: date)).\(pathExtension)"
+    }
+
     /// What's said when a file can't be added.
     public static func message(for error: any Error) -> String {
         switch error {
-        case Problem.tooLarge(let name): "“\(name)” is bigger than 50 MB, so it wasn’t added."
-        default: "Couldn’t add the file. \(error.localizedDescription)"
+        case Problem.tooLarge(let name): "“\(name)” is bigger than 50 MB, so it wasn't added."
+        default: "Couldn't add the file. \(error.localizedDescription)"
         }
     }
 }
@@ -109,7 +139,7 @@ extension Attachment {
     public func writeFile(in folder: URL) throws -> URL {
         let url = folder.appending(path: id.uuidString, directoryHint: .isDirectory)
             .appending(path: FullExport.safeFilename(filename), directoryHint: .notDirectory)
-        if !FileManager.default.fileExists(atPath: url.path()) {
+        if !FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try (data ?? Data()).write(to: url)
         }

@@ -7,7 +7,7 @@ import SwiftData
 public enum RepeatCopies {
     /// Makes the next copy of `item`, done on `closedOn`, and moves its repeat to the copy, with
     /// one fewer remaining when there's a limit. The copy has the item's details and subtasks,
-    /// open, and its dates moved on to the rule's next date: the start day, due date and
+    /// open and to be raised again at the meetings it was, and its dates moved on to the rule's next date: the start day, due date and
     /// follow-up date all by the same number of days, or a start day of the next date when it had
     /// none; its subtasks' dates move by as many days. It's hidden until `showDaysBefore` days
     /// before that date. Nil when the item doesn't repeat, its
@@ -25,6 +25,7 @@ public enum RepeatCopies {
         let hadDate = item.scheduledDate != nil || item.dueDate != nil || item.followUpDate != nil
         if !hadDate { copy.scheduledDate = next.storedDate }
         copy.hideUntil = rule.hideUntil(for: next)?.storedDate
+        Raisings.raise(copy, at: (item.raisings ?? []).compactMap(\.meeting), in: context, at: now)
         repetition.rule = rule.advanced()
         repetition.item = copy
         repetition.modifiedAt = now
@@ -54,10 +55,10 @@ public enum RepeatCopies {
         copy.createdAt = now
         copy.modifiedAt = now
         copy.body = item.body
-        copy.kind = item.kind
         copy.sortOrder = item.sortOrder
         copy.source = item.source
         copy.waitingOn = item.waitingOn
+        copy.promisedTo = item.promisedTo
         copy.scheduledDate = item.day(.scheduled)?.adding(days: shift).storedDate
         copy.scheduledTime = item.scheduledTime.map { Calendar.current.date(byAdding: .day, value: shift, to: $0) ?? $0 }
         copy.dueDate = item.day(.due)?.adding(days: shift).storedDate
@@ -68,7 +69,8 @@ public enum RepeatCopies {
         context.insert(copy)
         copy.area = item.area
         copy.contexts = item.contexts
-        for subtask in item.children ?? [] where subtask.bucket != .trash && subtask.status != .dropped {
+        copy.fromMeeting = item.fromMeeting
+        for subtask in item.children ?? [] where !subtask.isTrashed && subtask.status != .dropped {
             copied(subtask, shift: shift, in: context, at: now).parent = copy
         }
         return copy

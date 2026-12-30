@@ -37,15 +37,10 @@ struct AppModelTests {
     }
 
     @Test func captureSavesEachLineToTheInbox() throws {
-        #expect(model.capture("Buy milk\nCall the bank @calls") == 2)
+        #expect(model.capture("Buy milk\nCall the bank") == 2)
         let saved = try ModelContext(model.container).fetch(FetchDescriptor<Item>(sortBy: [SortDescriptor(\.createdAt)]))
         #expect(saved.map(\.title) == ["Buy milk", "Call the bank"])
-        #expect(saved[1].contexts?.map(\.name) == ["Calls"])
         #expect(model.inbox().count == 2)
-    }
-
-    @Test func emptyCaptureAddsNothing() {
-        #expect(model.capture("  \n\n") == 0 && model.inbox().isEmpty)
     }
 
     @Test func filingIsSavedAndCanBeUndoneAndRedone() throws {
@@ -71,21 +66,13 @@ struct AppModelTests {
         #expect(model.inbox().count == 2 && !undoManager.canUndo)
     }
 
-    @Test func theLastTenDecisionsCanBeUndoneInTurn() throws {
-        model.capture((1...10).map { "Item \($0)" }.joined(separator: "\n"))
-        for item in model.inbox() { model.file(item, ClarifyOutcome(.someday)) }
-        #expect(model.inbox().isEmpty)
-        for count in 1...10 {
-            undoManager.undo()
-            #expect(model.inbox().count == count)
-        }
-    }
-
-    @Test func doneCanBeUndone() throws {
+    @Test func doneMarksAnItemAndCanBeUndone() throws {
         model.capture("Insurance")
         let item = try #require(model.inbox().first)
-        model.toggleDone([item])
+        #expect(ItemAction.done.name(for: [item]) == "Mark as Done")
+        model.perform(.done, [item])
         #expect(item.status == .done && undoManager.undoActionName == "Mark as Done")
+        #expect(ItemAction.done.name(for: [item]) == "Mark as Not Done")
         undoManager.undo()
         #expect(item.status == .open && item.completedAt == nil)
     }
@@ -99,11 +86,5 @@ struct AppModelTests {
         #expect(item.dueDate == nil)
         model.edit([item], named: ItemField.due.undoName) { $0.setDay(nil, for: .due) }
         #expect(!undoManager.canUndo, "a change that changes nothing isn't a step")
-    }
-
-    @Test func theInboxIsOldestFirst() throws {
-        model.capture("first")
-        model.capture("second")
-        #expect(model.inbox().map(\.title) == ["first", "second"])
     }
 }

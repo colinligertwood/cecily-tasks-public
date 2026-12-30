@@ -57,7 +57,7 @@ public enum NoteLink: Hashable, Sendable {
             .sorted { $0.sortOrder < $1.sortOrder }
             .map { Target(link: .area($0.id), title: $0.name, place: "Area") }
         let itemTargets = items.filter {
-            $0.id != excluding && $0.bucket != .trash && $0.status != .dropped && !$0.title.isEmpty
+            $0.id != excluding && !$0.isTrashed && $0.status != .dropped && !$0.title.isEmpty
                 && (wanted.isEmpty ? $0.status == .open : matches($0.title))
         }
         .sorted {
@@ -76,7 +76,7 @@ public enum NoteLink: Hashable, Sendable {
             switch NoteLink(url) {
             case .item(let id):
                 let item = items[id]
-                titles[url] = (item.map(\.title), item.map { $0.bucket == .trash } ?? true)
+                titles[url] = (item.map(\.title), item.map(\.isTrashed) ?? true)
             case .area(let id):
                 titles[url] = (areas[id]?.name, areas[id] == nil)
             case nil:

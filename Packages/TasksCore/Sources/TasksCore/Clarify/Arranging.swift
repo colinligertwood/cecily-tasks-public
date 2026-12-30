@@ -77,6 +77,7 @@ extension Clarifier {
                     item.modifiedAt = now
                 }
                 _ = place(moving, among: top, before: next, at: now)
+                NoteTree.settle(moving, at: now)
                 return undo
             }
         }
@@ -91,6 +92,7 @@ extension Clarifier {
                 item.parent = item.parent?.parent
                 item.modifiedAt = now
             }
+            NoteTree.settle(items, at: now)
             return undo
         }
     }
@@ -107,15 +109,73 @@ extension Clarifier {
 
     /// Puts `items`, dropped at `index` among `rows`, one part of a list whose parts are
     /// `sections`: before the part's next row at the top, or just after its last, in the order of
-    /// the whole list, so its other parts keep theirs. A task's subtasks, given as `project`, take
-    /// in the items that can be made its subtasks. Nil when nothing would move.
+    /// the whole list, so its other parts keep theirs. Items dropped before a row nested under its
+    /// task go under that task, there among its subtasks, those that can't go there staying as
+    /// they are. A task's subtasks, given as `project`, take in the items that can be made its
+    /// subtasks. Otherwise, a subtask shown nested under a row and dropped among the rows at the
+    /// top comes out of its task, and `separated` is true. Nil when nothing would change.
     public static func place(
         _ items: [Item], at index: Int, in rows: [ListRow], of sections: [[ListRow]], project: Item? = nil, at now: Date = .now
     ) -> (undo: Undo, separated: Bool)? {
-        let whole = ListRow.order(sections.contains(rows) ? sections : [rows])
+        if rows.indices.contains(index), rows[index].isUnderParent, let task = rows[index].under {
+            return makeSubItems(items, of: task, before: rows[index].item, at: now).map { ($0, false) }
+        }
+        let parts = sections.contains(rows) ? sections : [rows]
+        let whole = ListRow.order(parts)
         let moving = Set(items.map(\.id))
         let before = ListRow.nextItem(in: rows, at: index) ?? rows.last { !$0.isSubItem }.flatMap { following($0.item, in: whole, leaving: moving) }
-        return place(items, among: whole, before: before, in: project, at: now)
+        let atTop = index >= rows.count || !rows[index].isSubItem
+        let nested = Set(parts.joined().filter(\.isSubItem).map(\.id))
+        let leaving = project == nil && atTop ? items.filter { nested.contains($0.id) && $0.parent != nil } : []
+        let undo = leaving.isEmpty ? nil : Undo(items, title: items.count == 1 ? items[0].title : "\(items.count) items")
+        let placed = place(items, among: whole, before: before, in: project, at: now)
+        guard let undo else { return placed }
+        for item in leaving { item.setProject(nil, at: now) }
+        return (placed?.undo ?? undo, true)
+    }
+
+    /// What dropping rows did, as one step to undo: the items it moved, the step, its name, and
+    /// whether they went under the row they were dropped on, which they hadn't been under before.
+    public struct Drop {
+        public let items: [Item]
+        public let undo: Undo
+        public let name: String
+        public let madeSubItems: Bool
+    }
+
+    /// Drops `items` on the line before `rows[index]`, or after the last, in `rows`, a part of a
+    /// list whose parts are `sections`: into the part's group, `group`, when they were dragged
+    /// from another, `from` (`regroup(_:from:to:at:)`), and into their place in the list's order
+    /// (`place(_:at:in:of:project:at:)`). A group that takes no rows from another, one with no
+    /// headings, takes none. Nil when nothing changes, or there are no rows to drop among.
+    public static func drop(
+        _ items: [Item], at index: Int, in rows: [ListRow], of sections: [[ListRow]], project: Item? = nil, into group: DropGroup? = nil,
+        from: DropGroup? = nil, at now: Date = .now
+    ) -> Drop? {
+        guard !items.isEmpty, !rows.isEmpty else { return nil }
+        let parts = sections.contains(rows) ? sections : [rows]
+        guard let group, group.id != from?.id else {
+            guard let placed = place(items, at: index, in: rows, of: parts, project: project, at: now) else { return nil }
+            return Drop(items: items, undo: placed.undo, name: placed.separated ? "Move Out of Task" : "Move", madeSubItems: false)
+        }
+        guard !group.headings.isEmpty else { return nil }
+        let ids = Set(items.map(\.id))
+        let undo = Undo(items + ListRow.order(parts).filter { !ids.contains($0.id) }, title: title(of: items))
+        let regrouped = regroup(items, from: from, to: group, at: now)
+        let placed = place(items, at: index, in: rows, of: parts, project: project, at: now)
+        guard regrouped || placed != nil else { return nil }
+        return Drop(items: items, undo: undo, name: "Move", madeSubItems: false)
+    }
+
+    /// Drops `items` onto `target`'s row: under it, before its sub-item `before` or after the
+    /// others, those that can't go there staying as they are. Undone as Make Sub-item, or Move
+    /// when they were under it already and only changed place. Nil when none of them can go there.
+    public static func drop(_ items: [Item], onto target: Item, before: Item? = nil, at now: Date = .now) -> Drop? {
+        let moving = items.filter { canMake($0, aSubItemOf: target) || (before != nil && $0.parent?.id == target.id) }
+        let wasUnder = moving.allSatisfy { $0.parent?.id == target.id }
+        guard let undo = makeSubItems(moving, of: target, before: before, at: now) else { return nil }
+        return Drop(
+            items: moving, undo: undo, name: wasUnder ? "Move" : moving.count == 1 ? "Make Sub-item" : "Make Sub-items", madeSubItems: !wasUnder)
     }
 
     /// Changes what puts `items` in an Actions group, for rows dragged from the group headed `from`
@@ -140,6 +200,11 @@ extension Clarifier {
                 item.setProject(task, at: now)
             case .noProject:
                 item.setProject(nil, at: now)
+            case .person(let name):
+                if case .person(let old) = from, old.lowercased() != name.lowercased() { item.setPromisedTo(old, false, at: now) }
+                item.setPromisedTo(name, true, at: now)
+            case .noPerson:
+                item.setPromisedTo([], at: now)
             case .all:
                 break
             }
@@ -176,12 +241,13 @@ extension ReferenceGroup {
 }
 
 extension ListGroup.Heading {
-    /// Whether it's about the same detail as `other`: both contexts, areas or tasks.
+    /// Whether it's about the same detail as `other`: both contexts, areas, tasks or people.
     fileprivate func isAboutTheSameDetail(as other: ListGroup.Heading) -> Bool {
         switch (self, other) {
         case (.context, .context), (.context, .noContext), (.noContext, .context), (.noContext, .noContext): true
         case (.area, .area), (.area, .noArea), (.noArea, .area), (.noArea, .noArea): true
         case (.project, .project), (.project, .noProject), (.noProject, .project), (.noProject, .noProject): true
+        case (.person, .person), (.person, .noPerson), (.noPerson, .person), (.noPerson, .noPerson): true
         case (.all, .all): true
         default: false
         }

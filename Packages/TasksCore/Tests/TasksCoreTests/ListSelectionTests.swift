@@ -24,4 +24,19 @@ struct ListSelectionTests {
     func keptAfterAChange(_ selected: [String], _ before: [String], _ now: [String], _ expected: [String]) {
         #expect(ListSelection.kept(Set(selected), before: before, now: now) == Set(expected))
     }
+
+    @Test(
+        arguments: [
+            // Taken out by a command: the row after them.
+            (["b"], ["a", "c", "d"], ["b"], ["c"]),
+            (["b", "c"], ["a", "d"], ["b"], ["d"]),
+            // Gone for another reason, such as a change from another device: nothing.
+            (["b"], ["a", "c", "d"], [], []),
+            (["b"], ["a", "c", "d"], ["a"], []),
+            // Still there, whatever was taken out: kept.
+            (["a", "b"], ["a", "c", "d"], [], ["a"]),
+        ] as [([String], [String], [String], [String])])
+    func keptAfterRowsAreTakenOut(_ selected: [String], _ now: [String], _ takenOut: [String], _ expected: [String]) {
+        #expect(ListSelection.kept(Set(selected), before: ["a", "b", "c", "d"], now: now, takenOut: Set(takenOut)) == Set(expected))
+    }
 }

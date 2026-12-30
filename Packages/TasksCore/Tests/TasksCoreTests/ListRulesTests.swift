@@ -7,12 +7,10 @@ import Testing
 @MainActor
 struct ListRulesTests {
     static let today = LocalDate(2026, 10, 21)
-    let container: ModelContainer
     let context: ModelContext
 
     init() throws {
-        container = try TasksSchema.container(at: nil)
-        context = ModelContext(container)
+        context = try .inMemory()
     }
 
     /// Where a project is: active, on Someday, done, dropped or in the trash.
@@ -21,13 +19,13 @@ struct ListRulesTests {
     }
 
     func project(_ title: String, _ state: ProjectState = .active) -> Item {
-        let project = Item(title: title, bucket: .action)
+        let project = Item(title: title, list: .action)
         switch state {
         case .active: break
         case .someday: project.bucket = .someday
         case .done: project.status = .done
         case .dropped: project.status = .dropped
-        case .trash: project.bucket = .trash
+        case .trash: project.trashedAt = .now
         }
         context.insert(project)
         return project
@@ -83,7 +81,7 @@ struct ListRulesTests {
         let project = project(example.label, example.status)
         var last: Item?
         for piece in example.pieces {
-            let item = Item(title: "Piece", bucket: piece.bucket)
+            let item = Item(title: "Piece", list: piece.bucket)
             item.status = piece.status
             item.scheduledDate = piece.scheduledIn.map { Self.today.adding(days: $0).storedDate }
             item.hideUntil = piece.hiddenFor.map { Self.today.adding(days: $0).storedDate }
@@ -96,7 +94,7 @@ struct ListRulesTests {
 
     @Test(arguments: [(-1, false), (0, false), (1, true), (30, true)])
     func hiddenUntilItsDay(daysAhead: Int, isHidden: Bool) {
-        let item = Item(title: "Renew passport", bucket: .action)
+        let item = Item(title: "Renew passport", list: .action)
         item.hideUntil = Self.today.adding(days: daysAhead).storedDate
         context.insert(item)
         #expect(item.isHidden(today: Self.today) == isHidden)
@@ -106,8 +104,8 @@ struct ListRulesTests {
     @Test func showingHiddenListsHiddenItemsAndProjects() {
         let project = project("Garden")
         project.hideUntil = Self.today.adding(days: 2).storedDate
-        let inProject = Item(title: "Buy seeds", bucket: .action)
-        let waiting = Item(title: "Quote", bucket: .waiting)
+        let inProject = Item(title: "Buy seeds", list: .action)
+        let waiting = Item(title: "Quote", list: .waiting)
         waiting.hideUntil = Self.today.adding(days: 5).storedDate
         context.insert(inProject)
         context.insert(waiting)
@@ -117,125 +115,105 @@ struct ListRulesTests {
         #expect(waiting.isListed(today: Self.today, doneSince: nil, showsHidden: true))
     }
 
-    @Test func aHiddenItemComesBackAtTheStartOfItsDay() {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Asia/Tokyo")!
-        let item = Item(title: "Renew passport", bucket: .action)
-        item.hideUntil = LocalDate(2026, 10, 22).storedDate
+    @Test(arguments: [
+        (ItemField.due, -1, ItemStatus.open, true), (.due, 0, .open, false), (.due, 1, .open, false),
+        (.scheduled, -1, .open, true), (.scheduled, 0, .open, false), (.due, -1, .done, false), (.scheduled, -3, .done, false),
+        (.followUp, -1, .open, false), (.hideUntil, -1, .open, false),
+    ])
+    func aDueOrDoDateThatsPassedIsOverdueWhileOpen(field: ItemField, daysAhead: Int, status: ItemStatus, isOverdue: Bool) {
+        let item = Item(title: "Renew passport", list: .action)
         context.insert(item)
-        let boundary = DayBoundary()
-        let before = calendar.date(from: DateComponents(year: 2026, month: 10, day: 22, hour: 3, minute: 59))!
-        let after = calendar.date(from: DateComponents(year: 2026, month: 10, day: 22, hour: 4))!
-        #expect(item.isHidden(today: boundary.day(at: before, in: calendar)))
-        #expect(!item.isHidden(today: boundary.day(at: after, in: calendar)))
+        item.setDay(Self.today.adding(days: daysAhead), for: field)
+        item.status = status
+        #expect(item.isOverdue(field, today: Self.today) == isOverdue)
+    }
+
+    @Test func aNoteIsntDoneAndStaysListedWhateverItsStatus() {
+        let note = Item(title: "Boiler manual", list: .reference)
+        context.insert(note)
+        note.status = .done
+        note.completedAt = Date(timeIntervalSince1970: 0)
+        #expect(!note.takesDone && !note.isDone)
+        #expect(note.isListed(today: Self.today, doneSince: Date(timeIntervalSince1970: 1_000_000)))
+        let action = Item(title: "Bleed the radiators", list: .action)
+        context.insert(action)
+        action.markDone(at: Date(timeIntervalSince1970: 0))
+        #expect(action.takesDone && action.isDone && !action.isListed(today: Self.today, doneSince: Date(timeIntervalSince1970: 1_000_000)))
     }
 
     @Test func aHiddenProjectHidesItsItems() {
         let project = project("Garden")
         project.hideUntil = Self.today.adding(days: 2).storedDate
-        let item = Item(title: "Buy seeds", bucket: .action)
+        let item = Item(title: "Buy seeds", list: .action)
         context.insert(item)
         item.parent = project
         #expect(project.isHidden(today: Self.today))
         #expect(item.isHidden(today: Self.today))
         #expect(!item.isInActions(today: Self.today))
         #expect(!item.isHidden(today: Self.today.adding(days: 2)))
-    }
-
-    @Test func aHiddenItemHidesItsSubItems() {
-        let parent = Item(title: "Paint the shed", bucket: .action)
-        parent.hideUntil = Self.today.adding(days: 1).storedDate
-        let child = Item(title: "Buy brushes", bucket: .action)
-        context.insert(parent)
-        context.insert(child)
-        child.parent = parent
-        #expect(child.isHidden(today: Self.today))
-        child.hideUntil = Self.today.adding(days: 5).storedDate
-        parent.hideUntil = nil
-        #expect(child.isHidden(today: Self.today), "a subtask has its own Hide Until")
+        item.hideUntil = Self.today.adding(days: 5).storedDate
+        project.hideUntil = nil
+        #expect(item.isHidden(today: Self.today), "a subtask has its own Hide Until")
     }
 
     @Test(arguments: [(-60.0, false), (0, true), (60, true)])
     func aDoneItemStaysUntilTheNextDay(secondsAfterTheDayStarted: Double, isShown: Bool) {
         let dayStart = Date(timeIntervalSince1970: 2_000_000)
-        let item = Item(title: "Call the bank", bucket: .action)
+        let item = Item(title: "Call the bank", list: .action)
         context.insert(item)
         item.markDone(at: dayStart.addingTimeInterval(secondsAfterTheDayStarted))
         #expect(item.isInActions(today: Self.today, doneSince: dayStart) == isShown)
         #expect(!item.isInActions(today: Self.today), "open only")
     }
 
-    @Test func aDroppedItemIsntShown() {
-        let item = Item(title: "Call the bank", bucket: .action)
-        item.status = .dropped
-        item.completedAt = .now
+    @Test(arguments: [(-1, false, true), (0, false, true), (1, false, false), (nil, true, false)] as [(Int?, Bool, Bool)])
+    func anActionIsInActionsWhateverItsDayAndReadyFromItUnlessItsWaiting(daysAhead: Int?, isWaiting: Bool, isReady: Bool) {
+        let item = Item(title: "Call the bank", list: isWaiting ? .waiting : .action)
+        item.scheduledDate = daysAhead.map { Self.today.adding(days: $0).storedDate }
         context.insert(item)
-        #expect(!item.isInActions(today: Self.today, doneSince: .distantPast))
+        #expect(item.list == (isWaiting ? .waiting : .action) && item.isInActions(today: Self.today))
+        #expect(item.isReadyAction(today: Self.today) == isReady)
     }
 
-    @Test(arguments: [(-1, true), (0, true), (1, false)])
-    func aScheduledActionIsInActionsFromItsDay(daysAhead: Int, isInActions: Bool) {
-        let item = Item(title: "Call the bank", bucket: .action)
-        item.scheduledDate = Self.today.adding(days: daysAhead).storedDate
-        context.insert(item)
-        #expect(item.isInActions(today: Self.today) == isInActions)
-    }
-
+    /// The list, the status, whether it's in Actions, and whether it is when done items are shown.
     @Test(arguments: [
-        (Bucket.action, ItemKind.action, ItemStatus.open, true),
-        (.action, .note, .open, false),
-        (.action, .action, .done, false),
-        (.action, .action, .dropped, false),
-        (.inbox, .action, .open, false),
-        (.waiting, .action, .open, false),
-        (.someday, .action, .open, false),
+        (Bucket.action, ItemStatus.open, true, true),
+        (.action, .done, false, true),
+        (.action, .dropped, false, false),
+        (.inbox, .open, false, false),
+        (.waiting, .open, true, true),
+        (.someday, .open, false, false),
+        (.reference, .open, false, false),
+        (.trash, .open, false, false),
     ])
-    func onlyOpenActionsAreInActions(bucket: Bucket, kind: ItemKind, status: ItemStatus, isInActions: Bool) {
-        let item = Item(title: "Call the bank", bucket: bucket)
-        item.kind = kind
+    func onlyOpenActionsAreInActions(list: Bucket, status: ItemStatus, isInActions: Bool, withDone: Bool) {
+        let item = Item(title: "Call the bank", list: list)
         item.status = status
+        item.completedAt = status == .open ? nil : .now
         context.insert(item)
         #expect(item.isInActions(today: Self.today) == isInActions)
+        #expect(item.isInActions(today: Self.today, doneSince: .distantPast) == withDone)
     }
 
     @Test(arguments: ProjectState.allCases)
-    func onlyActiveProjectsActionsAreInActions(state: ProjectState) {
+    func onlyActiveProjectsItemsAreInActionsAndListed(state: ProjectState) {
         let project = project("Garden", state)
-        let item = Item(title: "Buy seeds", bucket: .action)
+        let item = Item(title: "Buy seeds", list: .action)
+        let waiting = Item(title: "Quote from the plumber", list: .waiting)
         context.insert(item)
+        context.insert(waiting)
         item.parent = project
+        waiting.parent = project
         #expect(item.isInActions(today: Self.today) == (state == .active))
-        #expect(!project.isInActions(today: Self.today), "a task with a next step under it isn't in Actions itself")
-    }
-
-    @Test(arguments: [(ProjectState.active, true), (.someday, false), (.done, false), (.dropped, false), (.trash, false)])
-    func aProjectThatsGoneTakesItsItemsOutOfLists(state: ProjectState, isListed: Bool) {
-        let project = project("Kitchen", state)
-        let item = Item(title: "Quote from the plumber", bucket: .waiting)
-        context.insert(item)
-        item.parent = project
-        #expect(item.isListed(today: Self.today, doneSince: nil) == isListed)
-    }
-
-    @Test func subtasksAreListedByThemselvesAndOnlyTheLastAreActions() {
-        let project = project("Kitchen")
-        let action = Item(title: "Measure the walls", bucket: .action)
-        let step = Item(title: "Find the tape measure", bucket: .action)
-        context.insert(action)
-        context.insert(step)
-        action.parent = project
-        step.parent = action
-        #expect(action.project === project && step.project === action && project.project == nil)
-        #expect(action.depth == 1 && step.depth == 2 && project.isProject && action.isProject && !step.isProject)
-        #expect([project, action, step].allSatisfy { $0.isListed(today: Self.today, doneSince: nil) })
-        #expect(!project.isInActions(today: Self.today) && !action.isInActions(today: Self.today) && step.isInActions(today: Self.today))
+        #expect(project.isInActions(today: Self.today) == (state == .active), "a task with subtasks is in Actions itself")
+        #expect(waiting.isListed(today: Self.today, doneSince: nil) == (state == .active))
     }
 
     func sequentialProject() -> (Item, [Item]) {
         let project = project("Taxes")
         project.isSequential = true
         let items = ["Gather receipts", "Fill in the form", "Send it"].enumerated().map { index, title in
-            let item = Item(title: title, bucket: .action)
+            let item = Item(title: title, list: .action)
             item.sortOrder = Double(index)
             context.insert(item)
             item.parent = project
@@ -244,41 +222,36 @@ struct ListRulesTests {
         return (project, items)
     }
 
-    @Test func aSequentialProjectShowsOnlyItsFirstOpenAction() {
-        let (_, items) = sequentialProject()
-        #expect(items.map { $0.isInActions(today: Self.today) } == [true, false, false])
+    /// The project's rows with its subtasks nested, as whether each is dimmed, the project first.
+    func dimmed(_ project: Item, doneSince: Date? = nil) -> [Bool] {
+        ListRow.rows([project], subtasks: SubtaskRows(nests: true, standsAlone: false, today: Self.today, doneSince: .distantPast)).map(\.isDimmed)
+    }
+
+    @Test func aSequentialProjectDimsAllButItsFirstOpenAction() {
+        let (project, items) = sequentialProject()
+        #expect(items.allSatisfy { $0.isInActions(today: Self.today) })
+        #expect(dimmed(project) == [false, false, true, true])
         items[0].status = .done
-        #expect(items.map { $0.isInActions(today: Self.today) } == [false, true, false])
+        #expect(dimmed(project) == [false, false, false, true], "done, the first stays in place and the next isn't dimmed")
     }
 
     @Test func aSequentialProjectFollowsItsOrderNotWhenItemsWereMade() {
-        let (_, items) = sequentialProject()
+        let (project, items) = sequentialProject()
         items[2].sortOrder = -1
-        #expect(items.map { $0.isInActions(today: Self.today) } == [false, false, true])
+        let rows = ListRow.rows([project], subtasks: SubtaskRows(nests: true, standsAlone: false, today: Self.today, doneSince: .distantPast))
+        #expect(rows.map(\.item.title) == ["Taxes", "Send it", "Gather receipts", "Fill in the form"])
+        #expect(rows.map(\.isDimmed) == [false, false, true, true])
     }
 
-    @Test func aSequentialTasksFirstBranchIsInActionsAllTheWayDown() {
+    @Test func whatsUnderADimmedSubtaskIsDimmedToo() {
         let (project, items) = sequentialProject()
-        let child = Item(title: "Bank statements", bucket: .action)
+        let child = Item(title: "Bank statements", list: .action)
         context.insert(child)
         child.parent = items[0]
-        let later = Item(title: "Copy the form", bucket: .action)
+        let later = Item(title: "Copy the form", list: .action)
         context.insert(later)
         later.parent = items[1]
-        #expect(child.isInActions(today: Self.today) && !items[0].isInActions(today: Self.today) && !later.isInActions(today: Self.today))
+        #expect(dimmed(project) == [false, false, false, true, true, true])
         #expect(project.openSubtasks.map(\.title) == ["Gather receipts", "Fill in the form", "Send it"])
-    }
-
-    @Test func aSequentialProjectsNextActionShowsOnceTheFirstIsDone() {
-        let (_, items) = sequentialProject()
-        let dayStart = Date.now.addingTimeInterval(-60)
-        items[0].markDone()
-        #expect(items.map { $0.isInActions(today: Self.today, doneSince: dayStart) } == [true, true, false])
-    }
-
-    @Test func aParallelProjectShowsEveryOpenAction() {
-        let (project, items) = sequentialProject()
-        project.isSequential = false
-        #expect(items.allSatisfy { $0.isInActions(today: Self.today) })
     }
 }

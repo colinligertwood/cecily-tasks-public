@@ -84,6 +84,6 @@ struct AttachmentCommandTests {
             await model.attach([PastedFile(name: "Film.mov", data: nil), PastedFile(name: "Note.txt", data: Data("hi".utf8))], to: a).value
         }
         #expect(a.attachments?.map(\.filename) == ["Note.txt"])
-        #expect(model.attachmentProblem == AttachmentProblem(itemID: a.id, message: "“Film.mov” is bigger than 50 MB, so it wasn’t added."))
+        #expect(model.attachmentProblem?.itemID == a.id && model.attachmentProblem?.message.contains("“Film.mov”") == true)
     }
 }

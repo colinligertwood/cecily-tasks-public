@@ -9,12 +9,11 @@ struct SharedTests {
     let context: ModelContext
 
     init() throws {
-        context = ModelContext(try TasksSchema.container(at: nil))
-        try TasksSchema.seed(context)
+        context = try .inMemory(seeded: true)
     }
 
     @Test func itemsAreTheSameOrMixed() {
-        let items = (0..<3).map { _ in Item(title: "Insurance", bucket: .action) }
+        let items = (0..<3).map { _ in Item(title: "Insurance", list: .action) }
         items.forEach(context.insert)
         #expect(Shared(items) { $0.day(.due) } == .same(nil))
         items[0].setDay(LocalDate(2026, 10, 23), for: .due)
@@ -23,8 +22,8 @@ struct SharedTests {
     }
 
     @Test func aContextIsSetOnEachWithoutToggling() throws {
-        let calls = try #require(try context.fetch(FetchDescriptor<Context>()).first { $0.name == "Calls" })
-        let items = (0..<2).map { _ in Item(title: "Insurance", bucket: .action) }
+        let calls = try context.context(named: "Calls")
+        let items = (0..<2).map { _ in Item(title: "Insurance", list: .action) }
         items.forEach(context.insert)
         items[0].setContext(calls, true)
         for item in items { item.setContext(calls, true) }

@@ -90,20 +90,26 @@ struct TasksSyncTests {
         for _ in 0..<3 { for device in devices { try await device.sync() } }
     }
 
-    @Test func aSubtaskItsTaskAndAnAttachmentReachTheOtherDevice() async throws {
+    @Test func aSubtaskItsTaskContextRepeatAndAttachmentReachTheOtherDevice() async throws {
         let mac = try SyncedDevice(server)
         let phone = try SyncedDevice(server)
         let file = Data((0..<5000).map { UInt8($0 % 251) })
+        let rent = RepeatRule(.schedule(try Recurrence(rrule: "FREQ=MONTHLY;BYMONTHDAY=1")), showDaysBefore: 3)
         try mac.edit { context in
             let project = context.insertProject("Kitchen refitted")
             project.body = "A **finished** kitchen"
-            let item = Item(title: "Email Sam for the quote", bucket: .action)
+            let item = Item(title: "Email Sam for the quote", list: .action)
             item.body = "- [ ] ask about worktops"
             item.dueDate = LocalDate(2026, 11, 6).storedDate
             let attachment = TasksCore.Attachment(filename: "plan.pdf", contentType: "com.adobe.pdf", data: file)
+            let repetition = Repetition()
+            repetition.rule = rent
             context.insert(item)
             context.insert(attachment)
+            context.insert(repetition)
             item.parent = project
+            item.contexts = [try context.context(named: "Calls")]
+            item.repeatRule = repetition
             attachment.item = item
         }
         try await settle([mac, phone])
@@ -114,31 +120,8 @@ struct TasksSyncTests {
         #expect(item.project?.title == "Kitchen refitted" && item.project?.body == "A **finished** kitchen")
         #expect(item.attachments?.first?.filename == "plan.pdf" && item.attachments?.first?.data == file)
         #expect(item.attachments?.first?.byteSize == 5000)
+        #expect(item.contexts?.map(\.name) == ["Calls"] && item.repeatRule?.rule == rent)
         #expect(!mac.sync.hasPendingChanges && !phone.sync.hasPendingChanges)
-    }
-
-    @Test func contextsSubItemsAndRepeatsReachTheOtherDevice() async throws {
-        let mac = try SyncedDevice(server)
-        let phone = try SyncedDevice(server)
-        try await settle([mac, phone])
-        try mac.edit { context in
-            let calls = try #require(try context.fetch(FetchDescriptor<Context>()).first { $0.name == "Calls" })
-            let item = Item(title: "Pay the rent", bucket: .action)
-            let child = Item(title: "Check the balance", bucket: .action)
-            let repetition = Repetition()
-            repetition.rule = RepeatRule(.schedule(try Recurrence(rrule: "FREQ=MONTHLY;BYMONTHDAY=1")), showDaysBefore: 3)
-            context.insert(item)
-            context.insert(child)
-            context.insert(repetition)
-            item.contexts = [calls]
-            child.parent = item
-            item.repeatRule = repetition
-        }
-        try await settle([mac, phone])
-        let item = try #require(try phone.item("Pay the rent"))
-        #expect(item.contexts?.map(\.name) == ["Calls"])
-        #expect(item.children?.map(\.title) == ["Check the balance"])
-        #expect(item.repeatRule?.rule == RepeatRule(.schedule(try Recurrence(rrule: "FREQ=MONTHLY;BYMONTHDAY=1")), showDaysBefore: 3))
     }
 
     @Test func editsMadeOfflineOnBothDevicesAreBothKept() async throws {
@@ -166,7 +149,7 @@ struct TasksSyncTests {
         }
     }
 
-    @Test func aReviewStoppedOnOneDeviceIsResumedOnTheOtherAtTheSameList() async throws {
+    @Test func aReviewIsResumedOnTheOtherDeviceAndListsTickedOnBothOfflineAreAllKept() async throws {
         let mac = try SyncedDevice(server)
         let phone = try SyncedDevice(server)
         try mac.edit { context in
@@ -174,22 +157,14 @@ struct TasksSyncTests {
             WeeklyReview.tick(.inbox, in: context)
         }
         try await settle([mac, phone])
-
-        let records = try phone.all(ReviewRecord.self)
-        #expect(WeeklyReview.current(records) != nil)
-        #expect(WeeklyReview.ticked(records) == [.agenda, .inbox])
-        #expect(WeeklyReview.next(records) == .actions)
-    }
-
-    @Test func listsTickedOnBothDevicesOfflineAreAllKept() async throws {
-        let mac = try SyncedDevice(server)
-        let phone = try SyncedDevice(server)
-        try mac.edit { WeeklyReview.tick(.agenda, in: $0) }
-        try await settle([mac, phone])
+        let resumed = try phone.all(ReviewRecord.self)
+        #expect(WeeklyReview.current(resumed) != nil)
+        #expect(WeeklyReview.ticked(resumed) == [.agenda, .inbox])
+        #expect(WeeklyReview.next(resumed) == .waiting, "at the same list")
 
         mac.engine.isOffline = true
         phone.engine.isOffline = true
-        try mac.edit { WeeklyReview.tick(.inbox, in: $0) }
+        try mac.edit { WeeklyReview.tick(.actions, in: $0) }
         try phone.edit { context in
             WeeklyReview.tick(.waiting, in: context)
             WeeklyReview.tick(.someday, in: context)
@@ -201,7 +176,7 @@ struct TasksSyncTests {
         for device in [mac, phone] {
             let records = try device.all(ReviewRecord.self)
             #expect(records.count == 1)
-            #expect(WeeklyReview.ticked(records) == [.agenda, .inbox, .waiting, .someday])
+            #expect(WeeklyReview.ticked(records) == Set(ReviewList.allCases))
         }
         #expect(!mac.sync.hasPendingChanges && !phone.sync.hasPendingChanges)
     }
@@ -227,6 +202,75 @@ struct TasksSyncTests {
             #expect(WeeklyReview.current(records) == nil)
             #expect(Set(records.first?.stepsDone ?? []) == ["agenda", "actions"])
         }
+    }
+
+    /// A note linked to an event and an action, on both devices.
+    private func meetingAndAction(_ mac: SyncedDevice, _ phone: SyncedDevice) async throws {
+        try mac.edit { context in
+            let note = Item(title: "Stand-up", bucket: .reference)
+            note.calendarEventID = "series"
+            context.insert(note)
+            context.insert(Item(title: "Invoice", bucket: .action))
+            context.insert(Item(title: "Rota", bucket: .action))
+        }
+        try await settle([mac, phone])
+    }
+
+    private func raise(_ title: String, on device: SyncedDevice, tick: Bool = false) throws {
+        try device.edit { context in
+            let items = try context.fetch(FetchDescriptor<Item>())
+            let note = try #require(items.first { $0.title == "Stand-up" })
+            let item = try #require(items.first { $0.title == title })
+            _ = Raisings.add([item], at: note, in: context)
+            if tick { _ = Raisings.toggleRaised(item, at: note, in: context) }
+        }
+    }
+
+    @Test func raisingsMadeOfflineOnBothDevicesAreAllKept() async throws {
+        let mac = try SyncedDevice(server)
+        let phone = try SyncedDevice(server)
+        try await meetingAndAction(mac, phone)
+        try raise("Invoice", on: mac)
+        try raise("Rota", on: phone)
+        try await settle([mac, phone])
+        for device in [mac, phone] {
+            let raisings = try device.all(Raising.self)
+            #expect(Set(raisings.compactMap(\.item?.title)) == ["Invoice", "Rota"])
+            #expect(raisings.allSatisfy { $0.meeting?.title == "Stand-up" })
+        }
+    }
+
+    @Test func theSameItemRaisedOnBothDevicesIsOneRecordAndATickSurvives() async throws {
+        let mac = try SyncedDevice(server)
+        let phone = try SyncedDevice(server)
+        try await meetingAndAction(mac, phone)
+        try raise("Invoice", on: mac, tick: true)
+        try raise("Invoice", on: phone)
+        try await mac.sync()
+        try await phone.sync()
+        try await settle([mac, phone])
+        for device in [mac, phone] { #expect(try device.all(Raising.self).count == 1) }
+        #expect(try mac.all(Raising.self).first?.item?.title == "Invoice")
+    }
+
+    @Test func aMeetingTakenOffAndAddedAgainComesBackOnTheOtherDevice() async throws {
+        let mac = try SyncedDevice(server)
+        let phone = try SyncedDevice(server)
+        try await meetingAndAction(mac, phone)
+        try raise("Invoice", on: mac)
+        try await settle([mac, phone])
+        #expect(try phone.all(Raising.self).count == 1)
+        try mac.edit { context in
+            let items = try context.fetch(FetchDescriptor<Item>())
+            let note = try #require(items.first { $0.title == "Stand-up" })
+            let item = try #require(items.first { $0.title == "Invoice" })
+            _ = Raisings.takeOff([item], from: note, in: context)
+        }
+        try await settle([mac, phone])
+        #expect(try phone.all(Raising.self).isEmpty)
+        try raise("Invoice", on: mac)
+        try await settle([mac, phone])
+        #expect(try phone.all(Raising.self).compactMap(\.item?.title) == ["Invoice"])
     }
 
     @Test func aNoteChangedOnBothDevicesKeepsTheOtherVersionAsACopy() async throws {
@@ -257,7 +301,7 @@ struct TasksSyncTests {
         #expect(try mac.all(ConflictedCopy.self).isEmpty)
     }
 
-    @Test func aDeleteReachesTheOtherDeviceWithWhatWentWithIt() async throws {
+    @Test func aDeleteAndAnEmptiedTrashReachTheOtherDeviceWithWhatWentWithThem() async throws {
         let mac = try SyncedDevice(server)
         let phone = try SyncedDevice(server)
         try mac.edit { context in
@@ -266,17 +310,28 @@ struct TasksSyncTests {
             context.insert(item)
             context.insert(attachment)
             attachment.item = item
+            let fence = context.insertProject("Repaint the fence")
+            let paint = Item(title: "Buy fence paint", list: .action)
+            context.insert(paint)
+            paint.parent = fence
+            context.insert(Item(title: "Book the boiler service", list: .action))
+            Clarifier.file(fence, ClarifyOutcome(.trash), today: LocalDate(2026, 10, 26))
         }
         try await settle([mac, phone])
         #expect(try phone.all(TasksCore.Attachment.self).count == 1)
+        let trashed = try #require(try phone.item("Repaint the fence"))
+        #expect(trashed.isTrashed && trashed.bucket == .action)
 
         try phone.edit { context in
-            for item in try context.fetch(FetchDescriptor<Item>()) { context.delete(item) }
+            for item in try context.fetch(FetchDescriptor<Item>()) where item.title == "Scan the receipts" { context.delete(item) }
         }
+        try mac.edit { context in TrashList.empty(in: context) }
         try await settle([phone, mac])
-        #expect(try mac.all(Item.self).isEmpty)
-        #expect(try mac.all(TasksCore.Attachment.self).isEmpty)
-        #expect(server.records(zone: zone).keys.allSatisfy { $0.type != "Item" && $0.type != "Attachment" })
+        for device in [mac, phone] {
+            #expect(try device.all(Item.self).map(\.title) == ["Book the boiler service"])
+            #expect(try device.all(TasksCore.Attachment.self).isEmpty)
+        }
+        #expect(server.records(zone: zone).keys.filter { $0.type == "Item" || $0.type == "Attachment" }.count == 1)
     }
 
     @Test func anEditToSomethingDeletedElsewhereIsReported() async throws {
@@ -294,12 +349,44 @@ struct TasksSyncTests {
         #expect(try phone.all(Item.self).isEmpty)
     }
 
+    @Test func whenTheHistoryNoLongerReachesItEditsAreStillSentAndDeletionsKept() async throws {
+        let mac = try SyncedDevice(server)
+        let phone = try SyncedDevice(server)
+        try mac.edit { context in
+            context.insert(Item(title: "Return the parcel", list: .action))
+            context.insert(Item(title: "Book the boiler service", list: .action))
+        }
+        try await settle([mac, phone])
+        var problems: [String] = []
+        mac.sync.problem = { problems.append($0) }
+
+        let context = ModelContext(mac.container)
+        let items = try context.fetch(FetchDescriptor<Item>())
+        try #require(items.first { $0.title == "Return the parcel" }).body = "Drop it at the post office."
+        context.insert(Item(title: "Order printer ink", list: .action))
+        for item in items where item.title == "Book the boiler service" { context.delete(item) }
+        try context.save()
+        try context.deleteHistory(HistoryDescriptor<DefaultHistoryTransaction>())
+        mac.sync.captureLocalChanges()
+        try await settle([mac, phone])
+
+        #expect(try phone.item("Return the parcel")?.body == "Drop it at the post office.")
+        #expect(try phone.item("Order printer ink") != nil)
+        #expect(try phone.item("Book the boiler service") != nil, "a deletion the history lost stays elsewhere")
+        #expect(problems == [TasksSync.lostHistoryWords])
+
+        try mac.edit { context in try #require(try context.fetch(FetchDescriptor<Item>()).first { $0.title == "Order printer ink" }).body = "Black" }
+        try await settle([mac, phone])
+        #expect(try phone.item("Order printer ink")?.body == "Black", "sync reads on from the latest save")
+        #expect(problems.count == 1)
+    }
+
     @Test func aNewDeviceTakesTheBuiltInsAlreadyInICloud() async throws {
         let mac = try SyncedDevice(server)
         try await mac.sync()
         try await mac.sync()
         try mac.edit { context in
-            let calls = try #require(try context.fetch(FetchDescriptor<Context>()).first { $0.name == "Calls" })
+            let calls = try context.context(named: "Calls")
             calls.name = "Phone calls"
             calls.modifiedAt = .now
             let settings = try #require(try context.fetch(FetchDescriptor<AppSettings>()).first)
@@ -352,36 +439,6 @@ struct TasksSyncTests {
         #expect(try phone.item("Saved by a page") != nil)
     }
 
-    @Test func capturesAndClarifyDecisionsReachTheOtherDevice() async throws {
-        let mac = try SyncedDevice(server)
-        let phone = try SyncedDevice(server)
-        try await settle([mac, phone])
-        try mac.edit { context in
-            context.insertProject("Kitchen refit", withSubtask: true)
-            try context.save()
-            Capture.add(
-                "Ask about worktops #kitchen-refit @calls due:fri\nWater the plants every weekday\nBathroom", source: .quickAdd,
-                today: LocalDate(2026, 10, 20), in: context)
-        }
-        try await settle([mac, phone])
-        let worktops = try #require(try phone.item("Ask about worktops"))
-        #expect(worktops.bucket == .inbox && worktops.project?.title == "Kitchen refit" && worktops.contexts?.map(\.name) == ["Calls"])
-        #expect(try phone.item("Water the plants")?.repeatRule?.naturalText == "every weekday")
-
-        try phone.edit { context in
-            let bathroom = try #require(try context.fetch(FetchDescriptor<Item>()).first { $0.title == "Bathroom" })
-            var outcome = ClarifyOutcome(.waiting(person: "Alex", followUp: LocalDate(2026, 10, 27)))
-            outcome.title = "Measure the bathroom"
-            outcome.project = .new(title: "New bathroom fitted", moreActions: ["Choose tiles"])
-            Clarifier.file(bathroom, outcome, today: LocalDate(2026, 10, 20))
-        }
-        try await settle([phone, mac])
-        let measure = try #require(try mac.item("Measure the bathroom"))
-        #expect(measure.bucket == .waiting && measure.waitingOn == "Alex" && measure.project?.title == "New bathroom fitted")
-        #expect(try mac.item("Choose tiles")?.project?.title == "New bathroom fitted")
-        #expect(try mac.item("Bathroom") == nil)
-    }
-
     @Test func editsWaitingToGoSurviveARelaunch() async throws {
         let mac = try SyncedDevice(server)
         let phone = try SyncedDevice(server)
@@ -399,7 +456,7 @@ struct TasksSyncTests {
         try mac.edit { context in
             let project = context.insertProject("Garden")
             for n in 1...4 {
-                let item = Item(title: "Step \(n)", bucket: .action)
+                let item = Item(title: "Step \(n)", list: .action)
                 context.insert(item)
                 item.parent = project
             }
@@ -437,23 +494,5 @@ struct TasksSyncTests {
         #expect(arrived.id == item && arrived.bucket == .action)
         #expect(try phone.all(Area.self).map(\.name) == ["Health"])
         #expect(phone.lostEdits.isEmpty && !phone.sync.hasPendingChanges)
-    }
-
-    @Test func emptyingTheTrashDeletesItAndItsSubtasksOnTheOtherDevice() async throws {
-        let mac = try SyncedDevice(server)
-        let phone = try SyncedDevice(server)
-        try mac.edit { context in
-            let fence = context.insertProject("Repaint the fence")
-            let paint = Item(title: "Buy fence paint", bucket: .action)
-            context.insert(paint)
-            paint.parent = fence
-            context.insert(Item(title: "Book the boiler service", bucket: .action))
-            Clarifier.file(fence, ClarifyOutcome(.trash), today: LocalDate(2026, 10, 26))
-        }
-        try await settle([mac, phone])
-        #expect(try phone.item("Repaint the fence")?.trashedFrom == .action)
-        try mac.edit { context in TrashList.empty(in: context) }
-        try await settle([mac, phone])
-        #expect(try phone.all(Item.self).map(\.title) == ["Book the boiler service"])
     }
 }

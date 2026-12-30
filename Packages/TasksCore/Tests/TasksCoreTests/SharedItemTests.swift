@@ -56,7 +56,7 @@ struct SharedItemTests {
     }
 
     @Test func itsAddedToTheInboxAsSharedWithItsFile() throws {
-        let context = ModelContext(try TasksSchema.container(at: nil))
+        let context = try ModelContext.inMemory()
         let item = try SharedItem.read(text: "For the tax return", file: photo).add(to: context)
         try context.save()
         #expect(item.bucket == .inbox && item.source == .share && item.title == "For the tax return")

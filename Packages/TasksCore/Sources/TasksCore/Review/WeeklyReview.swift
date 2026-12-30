@@ -5,13 +5,37 @@ import SwiftData
 /// `ReviewRecord`'s `stepsDone` keeps.
 public enum ReviewList: String, CaseIterable, Sendable {
     case agenda
+    case waiting
     case inbox
     case actions
-    case waiting
     case someday
+
+    /// The list before it in the review; nil for the first.
+    public var before: ReviewList? { neighbour(-1) }
+
+    /// The list after it in the review; nil for the last.
+    public var after: ReviewList? { neighbour(1) }
+
+    private func neighbour(_ offset: Int) -> ReviewList? {
+        let lists = Self.allCases
+        guard let index = lists.firstIndex(of: self), lists.indices.contains(index + offset) else { return nil }
+        return lists[index + offset]
+    }
 }
 
 /// When the weekly review's reminder comes, from `AppSettings`.
+/// Where the weekly review stands (`WeeklyReview.status`).
+public enum ReviewStatus: Hashable, Sendable {
+    /// A review is under way.
+    case open
+    /// Not due until `day`, the next review day.
+    case due(LocalDate)
+    /// Today is the review day, and none has been finished since the day before.
+    case dueToday
+    /// None has been finished for `weeks` whole weeks, two or more.
+    case missed(weeks: Int)
+}
+
 public struct ReviewReminder: Hashable, Sendable {
     public var isOn: Bool
     /// 1 is Sunday and 7 Saturday, as in `Calendar`.
@@ -84,6 +108,14 @@ public enum WeeklyReview {
         if ticked(records(in: context)).count == ReviewList.allCases.count { finish(in: context, at: now) }
     }
 
+    /// Takes `list`'s tick off the open reviews.
+    public static func untick(_ list: ReviewList, in context: ModelContext, at now: Date = .now) {
+        for record in open(records(in: context)) where record.stepsDone.contains(list.rawValue) {
+            record.stepsDone.removeAll { $0 == list.rawValue }
+            record.modifiedAt = now
+        }
+    }
+
     /// Finishes the review in progress: the one started first takes every open review's ticks and
     /// is marked finished, and the others are deleted.
     public static func finish(in context: ModelContext, at now: Date = .now) {
@@ -102,12 +134,21 @@ public enum WeeklyReview {
         records.compactMap(\.completedAt).max()
     }
 
-    /// Whether no review has been finished in `missedAfterDays` days, counting from `firstLaunch`
-    /// when none ever has, and none is open.
-    public static func isMissed(_ records: [ReviewRecord], firstLaunch: Date, now: Date, boundary: DayBoundary, in calendar: Calendar) -> Bool {
-        guard current(records) == nil else { return false }
+    /// Where the weekly review stands on `today`, with `reviewDay` the weekday it's done on (1 is
+    /// Sunday, as in `Calendar`): open; missed, with how many whole weeks since the last one was
+    /// finished, or since `firstLaunch` when none has been; due today, on the review day unless one
+    /// was finished that day or the day before; or else not due until its next review day.
+    public static func status(
+        _ records: [ReviewRecord], reviewDay: Int, firstLaunch: Date, today: LocalDate, boundary: DayBoundary, in calendar: Calendar
+    ) -> ReviewStatus {
+        if current(records) != nil { return .open }
         let since = boundary.day(at: lastFinished(records) ?? firstLaunch, in: calendar)
-        return boundary.day(at: now, in: calendar) >= since.adding(days: missedAfterDays)
+        let days = since.days(to: today)
+        if days >= missedAfterDays { return .missed(weeks: days / 7) }
+        let finished = Set(records.compactMap(\.completedAt).map { boundary.day(at: $0, in: calendar) })
+        if today.weekday == reviewDay, !finished.contains(today), !finished.contains(today.adding(days: -1)) { return .dueToday }
+        let ahead = (reviewDay - today.weekday + 7) % 7
+        return .due(today.adding(days: ahead == 0 ? 7 : ahead))
     }
 
     /// The reminders wanted after `now`, soonest first: on each review day at the review time, for

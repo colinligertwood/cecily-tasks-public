@@ -88,10 +88,11 @@ extension Recurrence {
         days.sorted { ($0.rawValue - start.rawValue + 7) % 7 < ($1.rawValue - start.rawValue + 7) % 7 }
     }
 
-    /// "Monday", "Monday and Thursday", "Monday, Wednesday and Friday".
+    /// "Monday", "Monday and Thursday", "Monday, Wednesday, and Friday".
     private static func list(_ names: [String]) -> String {
         guard names.count > 1 else { return names.first ?? "" }
-        return names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
+        guard names.count > 2 else { return names.joined(separator: " and ") }
+        return names.dropLast().joined(separator: ", ") + ", and " + names[names.count - 1]
     }
 
     /// "first", "second", ..., "last", "second to last".

@@ -25,6 +25,7 @@ public final class Item {
     public var title: String = ""
     /// The notes, as Markdown, exactly as typed.
     public var body: String = ""
+    /// Written with `bucket`, to match it.
     public var kindRaw: String = ItemKind.action.rawValue
     public var bucketRaw: String = Bucket.inbox.rawValue
     public var statusRaw: String = ItemStatus.open.rawValue
@@ -35,6 +36,8 @@ public final class Item {
     public var contexts: [Context]? = []
 
     public var waitingOn: String?
+    /// Who the item is for: those waiting on it, or it's been promised to, by name.
+    public var promisedTo: [String] = []
     public var followUpDate: Date?
     public var dueDate: Date?
     public var scheduledDate: Date?
@@ -52,9 +55,19 @@ public final class Item {
 
     public var sourceRaw: String = ItemSource.quickAdd.rawValue
     public var trashedAt: Date?
-    /// Where it was when it was trashed, for Put Back.
+    /// No longer written: an item in the Trash keeps its list. Read only for items trashed
+    /// before, stored in the Trash's list.
     public var trashedFromRaw: String?
     @Relationship(deleteRule: .cascade, inverse: \Attachment.item) public var attachments: [Attachment]? = []
+    /// The meetings it's to be raised at, one record for each.
+    @Relationship(deleteRule: .cascade, inverse: \Raising.item) public var raisings: [Raising]? = []
+    /// For a meeting's note, what's to be raised at the meeting.
+    @Relationship(deleteRule: .cascade, inverse: \Raising.meeting) public var raisingsHere: [Raising]? = []
+    /// The meeting it came out of, for a task from a meeting. It's apart from `parent`, so a
+    /// task from a meeting can be under another task.
+    public var fromMeeting: Item?
+    /// For a meeting's note, the tasks that came out of the meeting.
+    @Relationship(inverse: \Item.fromMeeting) public var meetingTasks: [Item]? = []
 
     /// Only its first open subtask is in Actions.
     public var isSequential: Bool = false
@@ -65,17 +78,57 @@ public final class Item {
 
     public init(title: String = "", bucket: Bucket = .inbox) {
         self.title = title
-        self.bucketRaw = bucket.rawValue
+        self.bucket = bucket
     }
 
-    public var kind: ItemKind {
-        get { ItemKind(rawValue: kindRaw) ?? .action }
-        set { kindRaw = newValue.rawValue }
-    }
+    /// A note in Reference, an action in any other list.
+    public var kind: ItemKind { bucket == .reference ? .note : .action }
 
+    /// The list it was put in: the Inbox, Actions, Someday or Reference. Setting it writes `kind`
+    /// to match. Waiting and the Trash come from its details (`list`); a stored `waiting` reads as
+    /// Actions, and a stored `trash` as the list it was trashed from.
     public var bucket: Bucket {
-        get { Bucket(rawValue: bucketRaw) ?? .inbox }
-        set { bucketRaw = newValue.rawValue }
+        get {
+            switch Bucket(rawValue: bucketRaw) {
+            case .trash: trashedFromRaw.flatMap(Bucket.init).map(Self.placed) ?? .inbox
+            case let stored?: Self.placed(stored)
+            case nil: .inbox
+            }
+        }
+        set {
+            let placed = Self.placed(newValue)
+            bucketRaw = placed.rawValue
+            kindRaw = (placed == .reference ? ItemKind.note : .action).rawValue
+        }
+    }
+
+    /// In the Trash: it has a day it was trashed, or was stored in the Trash's list.
+    public var isTrashed: Bool { trashedAt != nil || bucketRaw == Bucket.trash.rawValue }
+
+    /// Who it's waiting for, without spaces at either end; nil when no one's named.
+    public var waitingFor: String? {
+        let name = (waitingOn ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : name
+    }
+
+    /// In Actions with someone it's waiting for.
+    public var isWaiting: Bool { bucket == .action && waitingFor != nil }
+
+    /// The list it's shown in: the Trash when it's trashed, Waiting when it's waiting for someone,
+    /// otherwise the list it was put in.
+    public var list: Bucket {
+        if isTrashed { return .trash }
+        return isWaiting ? .waiting : bucket
+    }
+
+    /// The list an item stored in `stored` was put in, for the lists an item is no longer stored
+    /// in: Waiting is Actions, and the Trash, with nothing more known, the Inbox.
+    private static func placed(_ stored: Bucket) -> Bucket {
+        switch stored {
+        case .inbox, .action, .someday, .reference: stored
+        case .waiting: .action
+        case .trash: .inbox
+        }
     }
 
     public var status: ItemStatus {
@@ -91,11 +144,6 @@ public final class Item {
     public var energy: Energy? {
         get { energyRaw.flatMap(Energy.init) }
         set { energyRaw = newValue?.rawValue }
-    }
-
-    public var trashedFrom: Bucket? {
-        get { trashedFromRaw.flatMap(Bucket.init) }
-        set { trashedFromRaw = newValue?.rawValue }
     }
 
     public var source: ItemSource {
@@ -241,6 +289,30 @@ public final class Attachment {
     }
 }
 
+/// One item to be raised at one meeting. Its `id` is made from the item's and the meeting's, so
+/// two devices that raise the same item at the same meeting make the same record.
+@Model
+public final class Raising {
+    @Attribute(.preserveValueOnDeletion) public var id: UUID = UUID()
+    public var createdAt: Date = Date.now
+    public var modifiedAt: Date = Date.now
+
+    public var item: Item?
+    /// The meeting's note.
+    public var meeting: Item?
+    /// When it was ticked at the meeting; nil while it's still to be raised.
+    public var raisedAt: Date?
+    /// Its place in the meeting's list.
+    public var sortOrder: Double = 0
+
+    public init() {}
+
+    /// The ID of the record for the item with `item` at the meeting with `meeting`.
+    public static func id(item: UUID, meeting: UUID) -> UUID {
+        UUID(hashing: "raising \(item.uuidString) at \(meeting.uuidString)")
+    }
+}
+
 @Model
 public final class ReviewRecord {
     @Attribute(.preserveValueOnDeletion) public var id: UUID = UUID()
@@ -276,8 +348,13 @@ public final class AppSettings {
     public var notifyFollowUps: Bool = true
     /// Minutes after midnight for due and follow-up notifications.
     public var dueNotificationTime: Int = 9 * 60
-    /// The brain dump's prompts; empty for the built-in ones.
+    /// No longer used.
     public var brainDumpPrompts: [String] = []
+    /// The details an item must have in a list of tasks or in Reference (`RequiredDetails`), by
+    /// their `ItemField` names.
+    public var requiredRaw: [String] = []
+    /// Each detail's default for new items, as JSON keyed by its `ItemField` name.
+    public var defaultsJSON: String?
 
     public init() {}
 }
@@ -308,11 +385,12 @@ public enum TasksSchema {
     /// The models that sync.
     public static let synced: [any PersistentModel.Type] = [
         Area.self, Context.self, Item.self, Repetition.self,
-        Attachment.self, ReviewRecord.self, AppSettings.self,
+        Attachment.self, ReviewRecord.self, AppSettings.self, Raising.self, ItemDay.self, JournalEntry.self,
     ]
 
-    /// Everything in the store: the synced models, conflicted copies, and sync's own state.
-    public static let all: [any PersistentModel.Type] = synced + [ConflictedCopy.self, SyncZoneState.self, SyncEntryRow.self]
+    /// Everything in the store: the synced models, conflicted copies, sync's own state, and how far
+    /// the history's been recorded.
+    public static let all: [any PersistentModel.Type] = synced + [ConflictedCopy.self, SyncZoneState.self, SyncEntryRow.self, HistoryState.self]
 
     public static var schema: Schema { Schema(all) }
 
@@ -325,6 +403,25 @@ public enum TasksSchema {
                 ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
             }
         return try ModelContainer(for: schema, configurations: configuration)
+    }
+
+    /// The store in `folder`, made with the folder when it's new, or else one in memory, with the
+    /// built-in contexts and the settings record in it. When the store's file is there and can't be
+    /// read, the error says so.
+    public static func open(in folder: URL?) throws -> ModelContainer {
+        if let folder { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let url = folder?.appending(path: StoreFolder.storeName)
+        let container: ModelContainer
+        do {
+            container = try self.container(at: url)
+        } catch {
+            if let url, FileManager.default.fileExists(atPath: url.path) { _ = try Data(contentsOf: url, options: .alwaysMapped) }
+            throw error
+        }
+        let context = ModelContext(container)
+        context.author = HistoryRecorder.upkeep
+        try seed(context)
+        return container
     }
 
     /// Makes the built-in contexts and the settings record, where they're missing. They're made
@@ -356,11 +453,35 @@ public enum TasksSchema {
             guard retired.modifiedAt == retired.createdAt, (retired.items ?? []).isEmpty else { continue }
             retired.isHidden = true
         }
+        try bringAcross(context)
+        try NoteTree.settleAll(in: context)
         if try context.fetchCount(FetchDescriptor<AppSettings>()) == 0 {
             let settings = AppSettings()
             settings.modifiedAt = settings.createdAt
             context.insert(settings)
         }
         if context.hasChanges { try context.save() }
+    }
+
+    /// Stores items kept in Waiting or the Trash in the list they were put in, and each item's
+    /// kind to match its list, without saving. An item in Waiting goes to Actions, keeping who
+    /// it's waiting for; one in the Trash to the list it was trashed from, or the Inbox, staying
+    /// in the Trash by when it was trashed (when it last changed, if that isn't known). Every
+    /// device works out the same values, so `modifiedAt` is left as it is.
+    public static func bringAcross(_ context: ModelContext) throws {
+        let waiting = Bucket.waiting.rawValue
+        let trash = Bucket.trash.rawValue
+        let reference = Bucket.reference.rawValue
+        let note = ItemKind.note.rawValue
+        let stale = try context.fetch(
+            FetchDescriptor<Item>(
+                predicate: #Predicate {
+                    $0.bucketRaw == waiting || $0.bucketRaw == trash || ($0.bucketRaw == reference && $0.kindRaw != note)
+                        || ($0.bucketRaw != reference && $0.kindRaw == note)
+                }))
+        for item in stale {
+            if item.bucketRaw == trash, item.trashedAt == nil { item.trashedAt = item.modifiedAt }
+            item.bucket = item.bucket
+        }
     }
 }

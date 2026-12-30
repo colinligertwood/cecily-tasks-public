@@ -12,7 +12,7 @@ struct RecurrenceSummaryTests {
         ("FREQ=WEEKLY", "Every week"),
         ("FREQ=WEEKLY;BYDAY=TH", "Every Thursday"),
         ("FREQ=WEEKLY;BYDAY=TH,MO", "Every Monday and Thursday"),
-        ("FREQ=WEEKLY;BYDAY=MO,WE,FR", "Every Monday, Wednesday and Friday"),
+        ("FREQ=WEEKLY;BYDAY=MO,WE,FR", "Every Monday, Wednesday, and Friday"),
         ("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", "Every weekday"),
         ("FREQ=WEEKLY;BYDAY=SU,SA;WKST=SU", "Every Sunday and Saturday"),
         ("FREQ=WEEKLY;INTERVAL=2", "Every 2 weeks"),

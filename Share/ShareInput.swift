@@ -50,18 +50,12 @@ enum ShareInput {
                     guard size <= SharedItem.largestFile else { throw SharedItem.Problem.tooLarge }
                     let data = try Data(contentsOf: url)
                     continuation.resume(
-                        returning: SharedItem.File(name: name(suggested, url: url, type: type), contentType: type.identifier, data: data))
+                        returning: SharedItem.File(
+                            name: AttachmentFiles.name(suggested, url: url, type: type), contentType: type.identifier, data: data))
                 } catch {
                     continuation.resume(throwing: error)
                 }
             }
         }
-    }
-
-    /// The name the sharing app gave, with the type's extension, or the file's own name.
-    nonisolated private static func name(_ suggested: String?, url: URL, type: UTType) -> String {
-        guard let suggested, !suggested.isEmpty else { return url.lastPathComponent }
-        guard let ext = type.preferredFilenameExtension, !suggested.lowercased().hasSuffix(".\(ext.lowercased())") else { return suggested }
-        return "\(suggested).\(ext)"
     }
 }

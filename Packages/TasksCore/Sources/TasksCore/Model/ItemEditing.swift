@@ -1,30 +1,38 @@
 import Foundation
 import SwiftData
 
-/// A detail an item can be given in its row, in the order rows show them: where it belongs, when,
-/// doing it, then waiting, as `ItemField.Group` has them.
+/// A detail an item can be given, in the order everything shows them: when, who, doing it, then
+/// where it belongs, as `ItemField.Group` has them, so dates come first and what a list's headings
+/// often say comes last.
 public enum ItemField: String, CaseIterable, Sendable {
-    case area
-    case project
-    case scheduled
     case due
+    case scheduled
+    case followUp
     case repeats
     case hideUntil
     case meeting
+    case waitingFor
+    case promisedTo
     case contexts
     case timeEstimate
     case energy
-    case waitingFor
-    case followUp
+    case area
+    case project
+    case fromMeeting
+    case raiseAt
+
+    /// The details a note in Reference has: the event it's linked to, its area, the note it's
+    /// under and the meetings it's to be raised at.
+    public static let ofNotes: [ItemField] = [.meeting, .area, .project, .raiseAt]
 }
 
 extension ItemField {
-    /// The details that belong together, in the inspector's order.
+    /// The details that belong together, in the order everything shows them.
     public enum Group: CaseIterable, Sendable {
-        case belongs
         case when
+        case who
         case doing
-        case waiting
+        case belongs
 
         /// The group's details, in the rows' order.
         public var fields: [ItemField] { ItemField.allCases.filter { $0.group == self } }
@@ -32,25 +40,27 @@ extension ItemField {
 
     public var group: Group {
         switch self {
-        case .area, .project: .belongs
-        case .scheduled, .due, .hideUntil, .repeats, .meeting: .when
+        case .due, .scheduled, .followUp, .repeats, .hideUntil, .meeting: .when
+        case .waitingFor, .promisedTo: .who
         case .contexts, .timeEstimate, .energy: .doing
-        case .waitingFor, .followUp: .waiting
+        case .area, .project, .fromMeeting, .raiseAt: .belongs
         }
     }
 
     /// The details that make sense for items in `bucket`: who it's waiting for and when to follow
     /// up only in Waiting, a day to do it only for things still to be done, and how long it takes
-    /// and the energy it needs only for actions, for choosing what to do. Anything out of the trash
+    /// and the energy it needs only for actions, for choosing what to do, and who it's for only for
+    /// things still to be done. Anything out of the trash
     /// can be hidden until a day, and anything still to be done can repeat. Only a note in
-    /// Reference is for a meeting.
+    /// Reference is for a meeting, and only something still to be done comes from one.
     public static func fields(for bucket: Bucket) -> [ItemField] {
         switch bucket {
-        case .inbox: [.area, .project, .scheduled, .due, .repeats, .hideUntil, .contexts]
-        case .action: [.area, .project, .scheduled, .due, .repeats, .hideUntil, .contexts, .timeEstimate, .energy]
-        case .waiting: [.area, .project, .due, .repeats, .hideUntil, .waitingFor, .followUp]
-        case .someday: [.area, .project, .hideUntil]
-        case .reference: [.area, .project, .hideUntil, .meeting]
+        case .inbox: [.due, .scheduled, .repeats, .hideUntil, .promisedTo, .contexts, .area, .project, .fromMeeting, .raiseAt]
+        case .action:
+            [.due, .scheduled, .repeats, .hideUntil, .promisedTo, .contexts, .timeEstimate, .energy, .area, .project, .fromMeeting, .raiseAt]
+        case .waiting: [.due, .followUp, .repeats, .hideUntil, .waitingFor, .promisedTo, .area, .project, .fromMeeting, .raiseAt]
+        case .someday: [.hideUntil, .area, .project, .fromMeeting, .raiseAt]
+        case .reference: [.hideUntil, .meeting, .area, .project, .raiseAt]
         case .trash: []
         }
     }
@@ -61,8 +71,12 @@ extension Item {
     /// How many levels of subtasks an item can have under it.
     public static let deepestSubItem = 8
 
+    /// Whether a new item can be made under it: it's out of the Trash, isn't as deep as subtasks
+    /// go, and isn't a meeting, which has nothing under it.
+    public var takesSubItems: Bool { !isTrashed && depth < Item.deepestSubItem && !isMeeting }
+
     /// Whether it has subtasks, leaving out those in the trash or dropped: a project.
-    public var isProject: Bool { (children ?? []).contains { $0.bucket != .trash && $0.status != .dropped } }
+    public var isProject: Bool { (children ?? []).contains { !$0.isTrashed && $0.status != .dropped } }
 
     /// The task it's a subtask of, shown as its Project tag.
     public var project: Item? { parent }
@@ -80,14 +94,15 @@ extension Item {
     public var ancestors: [Item] { parent.map { [$0] + $0.ancestors } ?? [] }
 
     /// The details that make sense for the item where it is.
-    public var editableFields: [ItemField] { ItemField.fields(for: bucket) }
+    public var editableFields: [ItemField] { ItemField.fields(for: list) }
 
-    /// The details the inspector offers: every one, wherever the item is, so it can be given any
-    /// of them before it's moved, except the meeting, only for items in Reference. An item in the
-    /// trash has those of the list Put Back returns it to.
+    /// The details the inspector offers, in the trash or not: for a note in Reference, those a
+    /// note has (`ItemField.ofNotes`); for anything else, every other one, wherever the item is, so
+    /// it can be given any of them before it's moved.
     public var inspectableFields: [ItemField] {
-        let list = bucket == .trash ? TrashList.destination(of: self) : bucket
-        return ItemField.allCases.filter { $0 != .meeting || list == .reference }
+        ItemField.allCases.filter { field in
+            kind == .note ? ItemField.ofNotes.contains(field) : field != .meeting
+        }
     }
 
     /// Marks the item done, with its open sub-items at every level.
@@ -123,9 +138,11 @@ extension Item {
     }
 
     /// The day in a date field: `due`, `scheduled`, `hideUntil` or `followUp`. Nil for other
-    /// fields.
+    /// fields, and for a note, whose dates are kept while it's a note but count for nothing: they
+    /// don't put it on the timeline, make it overdue, notify or hide it.
     public func day(_ field: ItemField) -> LocalDate? {
-        switch field {
+        guard kind != .note else { return nil }
+        return switch field {
         case .due: dueDate.map(LocalDate.init(day:))
         case .hideUntil: hideUntil.map(LocalDate.init(day:))
         case .scheduled: scheduledDate.map(LocalDate.init(day:))
@@ -178,17 +195,19 @@ extension Item {
         modifiedAt = now
     }
 
-    /// An open action in the Inbox or Actions, which can be given a start date.
+    /// Open in the Inbox or Actions, not waiting, which can be given a start date.
     public var canStart: Bool {
-        status == .open && kind == .action && (bucket == .inbox || bucket == .action)
+        status == .open && (list == .inbox || list == .action)
     }
 
     /// Starts the item on `day`, keeping its time of day, in `calendar`'s time zone. An Inbox
-    /// item moves to Actions, and an item hidden until after `day` is shown.
+    /// item moves to Actions as an action, waiting for no one, and an item hidden until after
+    /// `day` is shown.
     public func start(on day: LocalDate, in calendar: Calendar, at now: Date = .now) {
         guard canStart else { return }
         if day != self.day(.scheduled) { pinRepeat(at: now) }
-        let before = (bucketRaw, scheduledDate, scheduledTime, hideUntil)
+        let before = (bucketRaw, scheduledDate, scheduledTime, hideUntil, waitingOn)
+        if bucket == .inbox { waitingOn = nil }
         bucket = .action
         if let time = scheduledTime {
             let parts = calendar.dateComponents([.hour, .minute], from: time)
@@ -196,14 +215,23 @@ extension Item {
         }
         scheduledDate = day.storedDate
         if let hidden = hideUntil, LocalDate(day: hidden) > day { hideUntil = nil }
-        if before != (bucketRaw, scheduledDate, scheduledTime, hideUntil) { modifiedAt = now }
+        if before != (bucketRaw, scheduledDate, scheduledTime, hideUntil, waitingOn) { modifiedAt = now }
     }
 
     /// Makes the item a subtask of `project`, or of none. It stays where it is when it can't go
-    /// there (`Clarifier.canMake(_:aSubItemOf:)`).
+    /// there (`Clarifier.canMake(_:aSubItemOf:)`). Under a note, it and what's under it become
+    /// notes (`NoteTree`).
     public func setProject(_ project: Item?, at now: Date = .now) {
         guard project?.id != parent?.id, project.map({ Clarifier.canMake(self, aSubItemOf: $0) }) ?? true else { return }
         parent = project
+        modifiedAt = now
+        NoteTree.settle([self], at: now)
+    }
+
+    /// Makes it a task from `meeting`, or from none.
+    public func setFromMeeting(_ meeting: Item?, at now: Date = .now) {
+        guard meeting?.id != fromMeeting?.id, meeting?.id != id else { return }
+        fromMeeting = meeting
         modifiedAt = now
     }
 
@@ -246,6 +274,34 @@ extension Item {
         waitingOn = value
         modifiedAt = now
     }
+
+    /// Makes the item for `person` too, or no longer for them: a name that differs only in case
+    /// or spaces is the same person. A blank name changes nothing.
+    public func setPromisedTo(_ person: String, _ isFor: Bool, at now: Date = .now) {
+        let name = person.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        let others = promisedTo.filter { $0.lowercased() != name.lowercased() }
+        guard isFor ? others.count == promisedTo.count : true else { return }
+        let people = isFor ? others + [name] : others
+        guard people != promisedTo else { return }
+        promisedTo = people
+        modifiedAt = now
+    }
+
+    /// Makes the item for `people` alone: none clears it. Blank names, and names that differ only
+    /// in case or spaces, are left out.
+    public func setPromisedTo(_ people: [String], at now: Date = .now) {
+        let people = Self.people(people)
+        guard people != promisedTo else { return }
+        promisedTo = people
+        modifiedAt = now
+    }
+
+    /// `names` trimmed, each person once, in their order, without blanks.
+    static func people(_ names: [String]) -> [String] {
+        var seen = Set<String>()
+        return names.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+    }
 }
 
 /// Makes the areas and contexts chosen for an item while it's edited, and new items and subtasks.
@@ -268,23 +324,24 @@ public enum NewRecord {
     }
 
     /// An item with no title yet, in `bucket` and the area with the `area` ID, on the `scheduled`
-    /// day if one's given.
+    /// day if one's given, with the defaults Settings gives for the rest (`RequiredDetails`).
     public static func item(in bucket: Bucket, scheduled: LocalDate? = nil, area: UUID? = nil, in context: ModelContext) -> Item {
         let made = Item(title: "", bucket: bucket)
         made.sortOrder = topOrder(in: context)
         made.scheduledDate = scheduled?.storedDate
         made.area = area.flatMap { id in try? context.fetch(FetchDescriptor<Area>(predicate: #Predicate { $0.id == id })).first }
         context.insert(made)
+        RequiredDetails.current(in: context).applyDefaults(to: made, at: made.modifiedAt)
         return made
     }
 
     /// An untitled subtask at the end of `parent`'s, with a copy of its bucket, area, contexts,
     /// start day and time, due date, time and energy, and who it's waiting for with the follow-up
-    /// date. Under an item in Reference it's an action. Nil when `parent` is in
-    /// the trash or as deep as subtasks go.
+    /// date. Under a note in Reference it's a note. Nil when `parent` can't have another
+    /// (`takesSubItems`).
     public static func subtask(of parent: Item, in context: ModelContext) -> Item? {
-        guard parent.bucket != .trash, parent.depth < Item.deepestSubItem else { return nil }
-        let made = Item(title: "", bucket: parent.bucket == .reference ? .action : parent.bucket)
+        guard parent.takesSubItems else { return nil }
+        let made = Item(title: "", bucket: parent.bucket)
         made.sortOrder = ((parent.children ?? []).map(\.sortOrder).max()).map { $0 + 1 } ?? 0
         made.scheduledDate = parent.scheduledDate
         made.scheduledTime = parent.scheduledTime
@@ -292,6 +349,7 @@ public enum NewRecord {
         made.timeEstimateRaw = parent.timeEstimateRaw
         made.energyRaw = parent.energyRaw
         made.waitingOn = parent.waitingOn
+        made.promisedTo = parent.promisedTo
         made.followUpDate = parent.followUpDate
         context.insert(made)
         made.area = parent.area
@@ -305,7 +363,7 @@ public enum NewRecord {
         ((try? context.fetch(FetchDescriptor<Item>()))?.map(\.sortOrder).min() ?? 1) - 1
     }
 
-    private static func trimmed(_ name: String) -> String? {
+    static func trimmed(_ name: String) -> String? {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return name.isEmpty ? nil : name
     }
@@ -327,5 +385,17 @@ extension Item {
         guard pinned != rule else { return }
         repetition.rule = pinned
         repetition.modifiedAt = now
+    }
+}
+
+extension ItemField.Group {
+    /// The group's heading in the inspector.
+    public var name: String {
+        switch self {
+        case .when: "When"
+        case .who: "Who"
+        case .doing: "Doing It"
+        case .belongs: "Where It Belongs"
+        }
     }
 }

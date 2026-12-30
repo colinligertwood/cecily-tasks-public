@@ -1,3 +1,4 @@
+import CecilyKit
 import SwiftUI
 import TasksCore
 
@@ -15,12 +16,12 @@ struct ShareView: View {
         #if os(macOS)
             VStack(spacing: 0) {
                 Text("Add to Inbox")
-                    .font(.headline)
+                    .font(.title3.weight(.semibold))
                     .padding(.top)
                 form
                 HStack {
                     Spacer()
-                    Button("Cancel") { finish(false) }
+                    Button(SheetWords.dont("Add to Inbox")) { finish(false) }
                         .keyboardShortcut(.cancelAction)
                     Button("Add to Inbox", action: add)
                         .keyboardShortcut(.defaultAction)
@@ -37,7 +38,7 @@ struct ShareView: View {
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button("Cancel") { finish(false) }
+                            Button(SheetWords.dont("Add to Inbox")) { finish(false) }
                         }
                         ToolbarItem(placement: .confirmationAction) {
                             Button("Add to Inbox", action: add)
@@ -68,7 +69,7 @@ struct ShareView: View {
             }
             if let problem {
                 Text(problem)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.red)
             }
         }
         .formStyle(.grouped)

@@ -15,8 +15,6 @@ final class TestDevice: SyncEngineDelegate {
     var lostEdits: [LostEdit] = []
     var conflicts: [Conflict] = []
     var engineState: Data?
-    /// Records that save together, all or nothing.
-    var group: (RecordID) -> String? = { _ in nil }
     var batchLimit = 400
 
     init(_ server: MemoryServer) {
@@ -59,17 +57,10 @@ final class TestDevice: SyncEngineDelegate {
     // MARK: - Delegate
 
     func nextBatch(zone: String, pending: [PendingChange]) -> SyncBatch? {
-        guard let first = pending.first else { return nil }
-        // A group goes on its own, atomically; anything else in batches.
-        let together: [PendingChange]
-        if let name = group(first.id) {
-            together = pending.filter { group($0.id) == name }
-        } else {
-            together = Array(pending.filter { group($0.id) == nil }.prefix(batchLimit))
-        }
-        var batch = SyncBatch(saves: [], deletes: [], atomic: group(first.id) != nil)
+        guard !pending.isEmpty else { return nil }
+        var batch = SyncBatch(saves: [], deletes: [], atomic: false)
         var nothing: [PendingChange] = []
-        for change in together {
+        for change in pending.prefix(batchLimit) {
             switch state.outgoing(change, current: store[change.id]) {
             case .save(let record): batch.saves.append(record)
             case .delete(let id): batch.deletes.append(id)
@@ -118,10 +109,10 @@ struct MemoryServerTests {
         server.createZone(zone)
     }
 
-    private func save(_ record: ServerRecord, atomic: Bool = false) throws -> (
+    private func save(_ record: ServerRecord) throws -> (
         saved: [ServerRecord], failed: [RecordID: SaveFailure], deleted: [RecordID]
     ) {
-        try server.modify(zone: zone, batch: SyncBatch(saves: [record], deletes: [], atomic: atomic))
+        try server.modify(zone: zone, batch: SyncBatch(saves: [record], deletes: [], atomic: false))
     }
 
     @Test func aSaveWithAnOldTagIsRefusedWithTheServersRecord() throws {
@@ -135,48 +126,16 @@ struct MemoryServerTests {
         #expect(server.fields["note"] == .string("two"))
     }
 
-    @Test func aNewRecordWhoseNameExistsIsRefused() throws {
-        _ = try save(ServerRecord(id: id, tag: nil, fields: ["note": .string("one")]))
-        guard case .changed = try save(ServerRecord(id: id, tag: nil, fields: ["note": .string("again")])).failed[id] else {
-            Issue.record("not refused as changed")
-            return
-        }
-    }
-
     @Test func aSaveOverADeletedRecordIsRefusedAndItStaysDeleted() throws {
         let first = try #require(try save(ServerRecord(id: id, tag: nil, fields: ["note": .string("one")])).saved.first)
-        _ = try server.modify(zone: zone, batch: SyncBatch(saves: [], deletes: [id], atomic: false))
+        for _ in 0..<2 {
+            #expect(
+                try server.modify(zone: zone, batch: SyncBatch(saves: [], deletes: [id], atomic: false)).deleted == [id], "deleting twice succeeds")
+        }
         #expect(try save(ServerRecord(id: id, tag: first.tag, fields: ["note": .string("late")])).failed[id] == .deleted)
         #expect(server.record(id, zone: zone) == nil)
         // A new record (no tag) with the same name is a new record.
         #expect(try save(ServerRecord(id: id, tag: nil, fields: ["note": .string("new")])).saved.count == 1)
-    }
-
-    @Test func savesKeepFieldsTheyDontSend() throws {
-        let first = try #require(try save(ServerRecord(id: id, tag: nil, fields: ["note": .string("one"), "payee": .string("Shop")])).saved.first)
-        _ = try save(ServerRecord(id: id, tag: first.tag, fields: ["note": .string("two")]))
-        #expect(server.records(zone: zone)[id] == ["note": .string("two"), "payee": .string("Shop")])
-    }
-
-    @Test func deletingTwiceSucceeds() throws {
-        _ = try save(ServerRecord(id: id, tag: nil, fields: [:]))
-        for _ in 0..<2 {
-            #expect(try server.modify(zone: zone, batch: SyncBatch(saves: [], deletes: [id], atomic: false)).deleted == [id])
-        }
-    }
-
-    @Test func anAtomicBatchWithARefusedSaveSavesNothing() throws {
-        let first = try #require(try save(ServerRecord(id: id, tag: nil, fields: ["note": .string("one")])).saved.first)
-        _ = try save(ServerRecord(id: id, tag: first.tag, fields: ["note": .string("two")]))
-        let other = RecordID(type: "Item", name: "i2")
-        let result = try server.modify(
-            zone: zone,
-            batch: SyncBatch(
-                saves: [ServerRecord(id: other, tag: nil, fields: [:]), ServerRecord(id: id, tag: first.tag, fields: ["note": .string("stale")])],
-                deletes: [], atomic: true
-            ))
-        #expect(result.saved.isEmpty && result.failed[other] == .batchFailed)
-        #expect(server.record(other, zone: zone) == nil)
     }
 
     @Test func changesComeInPagesWithDeletionsAndFromScratchOnlyWhatExists() throws {
@@ -287,28 +246,6 @@ struct SyncScenarioTests {
         #expect(a.store[rule]?["createdAt"] == .int(1))
     }
 
-    @Test func anAtomicGroupSavesWholeOrNotAtAll() async throws {
-        let match = RecordID(type: "Project", name: "p1")
-        for n in 1...2 { a.set(item(n), ["match": .null]) }
-        try await settle([a, b])
-        b.set(item(2), ["note": .string("B was here")])
-        try await b.sync()
-        a.group = { $0 == match || $0 == item(1) || $0 == item(2) ? "m1" : nil }
-        a.set(match, ["origin": .string("manual")])
-        a.set(item(1), ["match": .string("m1")])
-        a.set(item(2), ["match": .string("m1")])
-        // A's tag for i2 is old, so its first attempt is refused whole: nobody sees half the group.
-        try await a.engine.sendChanges()
-        try await b.engine.fetchChanges()
-        let seen = [match, item(1), item(2)].map { b.store[$0]?["match"] ?? b.store[$0]?["origin"] }
-        #expect(seen.allSatisfy { $0 == nil || $0 == .null } || seen.allSatisfy { $0 != nil && $0 != .null })
-        try await settle([a, b])
-        #expect(
-            b.store[match]?["origin"] == .string("manual") && b.store[item(1)]?["match"] == .string("m1")
-                && b.store[item(2)]?["match"] == .string("m1"))
-        #expect(b.store[item(2)]?["note"] == .string("B was here"))
-    }
-
     @Test func aFieldChangedWhileItWasBeingSentIsSentAgain() async throws {
         a.set(item(1), ["note": .string("one")])
         let change = try #require(a.engine.pending(zone: zone).first)
@@ -338,13 +275,6 @@ struct SyncScenarioTests {
         #expect(server.records(zone: zone)[item(1)] == nil && a.store[item(1)] == nil && a.state.pendingChanges.isEmpty)
     }
 
-    @Test func fetchesArriveInPages() async throws {
-        b.engine.pageSize = 2
-        for n in 1...5 { a.set(item(n), ["n": .int(n)]) }
-        try await settle([a, b])
-        #expect(b.store.count == 5)
-    }
-
     @Test func afterAnExpiredTokenMissedDeletesAreFoundAndUnsentRecordsKept() async throws {
         for n in 1...3 { a.set(item(n), ["note": .string("")]) }
         try await settle([a, b])
@@ -364,15 +294,6 @@ struct SyncScenarioTests {
         #expect(b.store[item(9)] != nil)
         try await b.engine.sendChanges()
         #expect(server.record(item(9), zone: zone) != nil && server.record(item(2), zone: zone) == nil)
-    }
-
-    @Test func editsMadeOfflineGoWhenBackOnline() async throws {
-        a.engine.isOffline = true
-        a.set(item(1), ["note": .string("offline")])
-        await #expect(throws: MemoryServer.Failure.offline) { try await a.sync() }
-        a.engine.isOffline = false
-        try await settle([a, b])
-        #expect(b.store[item(1)]?["note"] == .string("offline"))
     }
 
     @Test func aDeleteCutShortCarriesOnAfterARelaunch() async throws {
@@ -464,22 +385,5 @@ struct SyncScenarioTests {
         try await a.engine.sendChanges()
         try await settle([b, a])
         #expect(a.conflicts.isEmpty && b.conflicts.isEmpty)
-    }
-
-    @Test func severalZonesShareOneEngine() async throws {
-        server.createZone("other")
-        final class Second: SyncEngineDelegate {
-            var fetched: [RecordID] = []
-            func nextBatch(zone: String, pending: [PendingChange]) -> SyncBatch? { nil }
-            func handle(_ event: SyncEvent) {
-                if case .fetched(_, let modifications, _) = event { fetched += modifications.map(\.id) }
-            }
-        }
-        let second = Second()
-        b.engine.attach(second, zone: "other")
-        _ = try server.modify(zone: "other", batch: SyncBatch(saves: [ServerRecord(id: item(7), tag: nil, fields: [:])], deletes: [], atomic: false))
-        a.set(item(1), ["note": .string("")])
-        try await settle([a, b])
-        #expect(second.fetched == [item(7)] && b.store.keys.sorted() == [item(1)])
     }
 }

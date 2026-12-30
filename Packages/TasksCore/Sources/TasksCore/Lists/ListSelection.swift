@@ -15,4 +15,14 @@ public enum ListSelection {
         if let earlier = before[..<first].last(where: remaining.contains) { return [earlier] }
         return []
     }
+
+    /// The selection once a list's rows go from `before` to `now`, when the rows in `takenOut` were
+    /// just taken out of it by a command on them: the selected rows still there; or, when none of
+    /// them are and some were taken out, the row after them as `kept(_:before:now:)` has it; or else
+    /// nothing, since the rows went for another reason.
+    public static func kept<ID: Hashable>(_ selected: Set<ID>, before: [ID], now: [ID], takenOut: Set<ID>) -> Set<ID> {
+        let still = selected.intersection(now)
+        guard still.isEmpty, !selected.isDisjoint(with: takenOut) else { return still }
+        return kept(selected, before: before, now: now)
+    }
 }

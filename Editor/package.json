@@ -4,7 +4,7 @@
   "description": "The Markdown editor Cecily Tasks shows in a web view: CodeMirror 6 with ProseMark. `npm run build` writes CecilyTasks/Editor/editor.js.",
   "license": "MIT",
   "scripts": {
-    "build": "esbuild src/editor.js --bundle --minify --format=iife --target=safari17 --outfile=../CecilyTasks/Editor/editor.js"
+    "build": "esbuild src/editor.js --bundle --minify --format=iife --target=safari17 --outfile=../CecilyTasks/Notes/editor.js"
   },
   "dependencies": {
     "@codemirror/autocomplete": "6.20.4",

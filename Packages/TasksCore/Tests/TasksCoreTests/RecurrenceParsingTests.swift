@@ -20,21 +20,13 @@ struct RecurrenceParsingTests {
         ("FREQ=WEEKLY;WKST=SU;BYDAY=SU", "FREQ=WEEKLY;BYDAY=SU;WKST=SU"),
         ("FREQ=WEEKLY;WKST=MO", "FREQ=WEEKLY"),
         (" FREQ=MONTHLY;BYMONTHDAY=1,15; ", "FREQ=MONTHLY;BYMONTHDAY=1,15"),
+        (
+            "COUNT=4;WKST=SU;BYSETPOS=1,-1;BYDAY=-2FR,MO;BYMONTHDAY=-1;BYMONTH=1,7;INTERVAL=2;FREQ=YEARLY",
+            "FREQ=YEARLY;INTERVAL=2;BYMONTH=1,7;BYMONTHDAY=-1;BYDAY=-2FR,MO;BYSETPOS=1,-1;WKST=SU;COUNT=4"
+        ),
     ])
     func writesRulesInAFixedOrder(input: String, written: String) throws {
         #expect(try Recurrence(rrule: input).rrule == written)
-    }
-
-    @Test func readsEachPart() throws {
-        let rule = try Recurrence(rrule: "FREQ=YEARLY;INTERVAL=2;BYMONTH=1,7;BYMONTHDAY=-1;BYDAY=-2FR,MO;BYSETPOS=1,-1;WKST=SU;COUNT=4")
-        #expect(rule.frequency == .yearly)
-        #expect(rule.interval == 2)
-        #expect(rule.byMonth == [1, 7])
-        #expect(rule.byMonthDay == [-1])
-        #expect(rule.byDay == [.init(.friday, -2), .init(.monday)])
-        #expect(rule.bySetPosition == [1, -1])
-        #expect(rule.weekStart == .sunday)
-        #expect(rule.end == .count(4))
     }
 
     @Test(arguments: [

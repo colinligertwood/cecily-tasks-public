@@ -10,7 +10,7 @@ struct NewItemDraftTests {
     let context: ModelContext
 
     init() throws {
-        context = ModelContext(try TasksSchema.container(at: nil))
+        context = try .inMemory()
     }
 
     var items: [Item] { (try? context.fetch(FetchDescriptor<Item>())) ?? [] }
@@ -28,10 +28,10 @@ struct NewItemDraftTests {
         (.reference, nil),
     ])
     func aListsDraftIsMadeAtItsTopWithItsTitle(bucket: Bucket, scheduled: LocalDate?) throws {
-        let older = Item(title: "Older", bucket: bucket)
+        let older = Item(title: "Older", list: bucket)
         context.insert(older)
         let made = try #require(NewItemDraft(.list(bucket: bucket, scheduled: scheduled, area: nil), title: "  Call the plumber ").make(in: context))
-        #expect(made.item.title == "Call the plumber" && made.item.bucket == bucket)
+        #expect(made.item.title == "Call the plumber" && made.item.bucket == (bucket == .waiting ? .action : bucket))
         #expect(made.item.day(.scheduled) == scheduled)
         #expect(made.item.sortOrder < older.sortOrder, "at the top")
     }
@@ -49,7 +49,7 @@ struct NewItemDraftTests {
     }
 
     @Test func aSubtaskIsMadeAtTheEndOfItsTasksWithItsDetails() throws {
-        let task = Item(title: "Half marathon", bucket: .action)
+        let task = Item(title: "Half marathon", list: .action)
         context.insert(task)
         task.dueDate = LocalDate(2026, 11, 30).storedDate
         let first = try #require(NewRecord.subtask(of: task, in: context))
@@ -62,7 +62,7 @@ struct NewItemDraftTests {
     }
 
     @Test func noSubtaskForATaskThatCantHaveOne() throws {
-        let trashed = Item(title: "Old plan", bucket: .trash)
+        let trashed = Item(title: "Old plan", list: .trash)
         context.insert(trashed)
         #expect(NewItemDraft.subtask(of: trashed) == nil)
         let gone = NewItemDraft(.subtask(of: UUID()), title: "Orphan")

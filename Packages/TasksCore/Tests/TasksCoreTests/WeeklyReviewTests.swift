@@ -10,12 +10,10 @@ struct WeeklyReviewTests {
     /// A Tuesday.
     static let today = LocalDate(2026, 10, 20)
     static let boundary = DayBoundary()
-    let container: ModelContainer
     let context: ModelContext
 
     init() throws {
-        container = try TasksSchema.container(at: nil)
-        context = ModelContext(container)
+        context = try .inMemory()
     }
 
     func moment(_ days: Int, _ hour: Int, _ minute: Int = 0, from day: LocalDate = Self.today) -> Date {
@@ -54,9 +52,25 @@ struct WeeklyReviewTests {
         WeeklyReview.tick(.actions, in: context, at: moment(0, 10, 10))
         let records = try records()
         #expect(WeeklyReview.ticked(records) == [.agenda, .actions])
-        #expect(WeeklyReview.next(records) == .inbox)
+        #expect(WeeklyReview.next(records) == .waiting)
         #expect(records.first?.stepsDone == ["agenda", "actions"])
         #expect(records.first?.modifiedAt == moment(0, 10, 9))
+    }
+
+    @Test func theListsStepInTheSidebarsOrder() {
+        #expect(ReviewList.agenda.before == nil && ReviewList.agenda.after == .waiting)
+        #expect(ReviewList.actions.before == .inbox && ReviewList.actions.after == .someday)
+        #expect(ReviewList.someday.before == .actions && ReviewList.someday.after == nil)
+    }
+
+    @Test func untickingTakesAListOutOfTheTicked() throws {
+        WeeklyReview.tick(.agenda, in: context, at: moment(0, 10))
+        WeeklyReview.tick(.waiting, in: context, at: moment(0, 11))
+        WeeklyReview.untick(.agenda, in: context, at: moment(0, 12))
+        let records = try records()
+        #expect(WeeklyReview.ticked(records) == [.waiting])
+        #expect(WeeklyReview.next(records) == .agenda)
+        #expect(records.first?.modifiedAt == moment(0, 12))
     }
 
     @Test func tickingTheLastListFinishesTheReview() throws {
@@ -129,8 +143,16 @@ struct WeeklyReviewTests {
         if example.isOpen { WeeklyReview.start(in: context, at: moment(-1, 9)) }
         let firstLaunch = moment(-14, 9)
         let now = moment(example.now.days, example.now.hour)
-        #expect(
-            WeeklyReview.isMissed(try records(), firstLaunch: firstLaunch, now: now, boundary: Self.boundary, in: Self.calendar) == example.missed)
+        #expect(try isMissed(firstLaunch: firstLaunch, now: now) == example.missed)
+    }
+
+    /// Whether the review counts as missed at `now`.
+    func isMissed(firstLaunch: Date, now: Date) throws -> Bool {
+        let status = WeeklyReview.status(
+            try records(), reviewDay: 1, firstLaunch: firstLaunch, today: Self.boundary.day(at: now, in: Self.calendar), boundary: Self.boundary,
+            in: Self.calendar)
+        if case .missed = status { return true }
+        return false
     }
 
     @Test func missedCountsDaysAcrossTheClocksGoingBack() throws {
@@ -138,12 +160,45 @@ struct WeeklyReviewTests {
         finished(at: moment(-6, 15))
         let firstLaunch = moment(-100, 9)
         let fourteenth = Self.today.adding(days: 8)
-        #expect(
-            !WeeklyReview.isMissed(
-                try records(), firstLaunch: firstLaunch, now: moment(0, 3, 59, from: fourteenth), boundary: Self.boundary, in: Self.calendar))
-        #expect(
-            WeeklyReview.isMissed(
-                try records(), firstLaunch: firstLaunch, now: moment(0, 4, from: fourteenth), boundary: Self.boundary, in: Self.calendar))
+        #expect(try !isMissed(firstLaunch: firstLaunch, now: moment(0, 3, 59, from: fourteenth)))
+        #expect(try isMissed(firstLaunch: firstLaunch, now: moment(0, 4, from: fourteenth)))
+    }
+
+    // MARK: Where it stands
+
+    func status(reviewDay: Int, firstLaunch: Date? = nil) throws -> ReviewStatus {
+        WeeklyReview.status(
+            try records(), reviewDay: reviewDay, firstLaunch: firstLaunch ?? moment(-100, 9), today: Self.today, boundary: Self.boundary,
+            in: Self.calendar)
+    }
+
+    @Test func anOpenReviewIsOpen() throws {
+        WeeklyReview.start(in: context, at: moment(0, 10))
+        #expect(try status(reviewDay: 3) == .open)
+    }
+
+    @Test func beforeItsDayAReviewIsDueOnTheNextReviewDay() throws {
+        finished(at: moment(-3, 15))
+        #expect(try status(reviewDay: 6) == .due(Self.today.adding(days: 3)), "Friday, from Tuesday")
+        #expect(try status(reviewDay: 1) == .due(Self.today.adding(days: 5)), "Sunday, from Tuesday")
+    }
+
+    @Test func onItsDayAReviewIsDueTodayUnlessOneWasJustFinished() throws {
+        finished(at: moment(-8, 15))
+        #expect(try status(reviewDay: 3) == .dueToday)
+        finished(at: moment(-1, 20))
+        #expect(try status(reviewDay: 3) == .due(Self.today.adding(days: 7)), "finished the day before, it's due next week")
+    }
+
+    @Test(arguments: [(15, 2), (21, 3), (22, 3), (30, 4)])
+    func aMissedReviewCountsTheWholeWeeksSinceTheLast(daysAgo: Int, weeks: Int) throws {
+        finished(at: moment(-daysAgo, 15))
+        #expect(try status(reviewDay: 3) == .missed(weeks: weeks))
+    }
+
+    @Test func withNoneFinishedTheWeeksCountFromTheFirstLaunch() throws {
+        #expect(try status(reviewDay: 6, firstLaunch: moment(-2, 9)) == .due(Self.today.adding(days: 3)))
+        #expect(try status(reviewDay: 6, firstLaunch: moment(-14, 9)) == .missed(weeks: 2))
     }
 
     // MARK: The reminder
@@ -155,8 +210,16 @@ struct WeeklyReviewTests {
     /// Fridays from today, a Tuesday.
     func friday(_ week: Int, _ hour: Int = 15) -> Date { moment(3 + 7 * week, hour) }
 
-    @Test func remindersComeEachReviewDayAtItsTimeForFourWeeks() throws {
-        #expect(try reminders(now: moment(0, 10)) == (0..<4).map { friday($0) })
+    /// The reminder's settings, and the first reminder's day, in days from today, and its time.
+    @Test(
+        arguments: [
+            (ReviewReminder(), 3, 15, 0),
+            (ReviewReminder(weekday: 1, time: 9 * 60 + 30), 5, 9, 30),
+            (ReviewReminder(isOn: false), nil, 0, 0),
+        ] as [(ReviewReminder, Int?, Int, Int)])
+    func remindersComeEachReviewDayAtItsTimeForFourWeeksWhileOn(reminder: ReviewReminder, first: Int?, hour: Int, minute: Int) throws {
+        let expected = first.map { first in (0..<4).map { moment(first + 7 * $0, hour, minute) } } ?? []
+        #expect(try reminders(reminder, now: moment(0, 10)) == expected)
     }
 
     @Test func remindersKeepTheirTimeAcrossTheClocksChanging() throws {
@@ -172,11 +235,6 @@ struct WeeklyReviewTests {
     @Test func aReminderTodayComesOnlyBeforeItsTime() throws {
         #expect(try reminders(now: friday(0, 14)).first == friday(0))
         #expect(try reminders(now: friday(0, 15)).first == friday(1))
-    }
-
-    @Test func theDayAndTimeComeFromTheSettings() throws {
-        let sunday = ReviewReminder(weekday: 1, time: 9 * 60 + 30)
-        #expect(try reminders(sunday, now: moment(0, 10)).first == moment(5, 9, 30))
     }
 
     struct SkipCase: CustomTestStringConvertible, Sendable {
@@ -200,8 +258,7 @@ struct WeeklyReviewTests {
         #expect(try reminders(now: moment(0, 10)) == expected)
     }
 
-    @Test func noReminderWhileAReviewIsOpenOrWhenItsOff() throws {
-        #expect(try reminders(ReviewReminder(isOn: false), now: moment(0, 10)).isEmpty)
+    @Test func noReminderWhileAReviewIsOpen() throws {
         WeeklyReview.start(in: context, at: moment(-8, 10))
         #expect(try reminders(now: moment(0, 10)).isEmpty)
     }
@@ -217,7 +274,7 @@ struct WeeklyReviewTests {
     // MARK: Actions and Agenda in review mode
 
     func action(_ title: String, changed days: Int, hour: Int = 12, _ change: (Item) -> Void = { _ in }) -> Item {
-        let item = Item(title: title, bucket: .action)
+        let item = Item(title: title, list: .action)
         context.insert(item)
         change(item)
         item.modifiedAt = moment(days, hour)
@@ -230,7 +287,7 @@ struct WeeklyReviewTests {
             action("Changed 14 days ago", changed: -14),
             action("Changed at 2 a.m. 13 days ago, by the boundary 14", changed: -13, hour: 2),
             action("Changed 40 days ago", changed: -40),
-            action("Waiting, not an action", changed: -30) { $0.bucket = .waiting },
+            action("Waiting, not an action", changed: -30) { $0.waitingOn = "Sam" },
             action("Done long ago", changed: -30) {
                 $0.status = .done
                 $0.completedAt = self.moment(-30, 12)
@@ -258,7 +315,7 @@ struct WeeklyReviewTests {
     @Test func agendaAheadHasFourWeeksUnderTheirStops() {
         let day = { (days: Int) in Self.today.adding(days: days).storedDate }
         func item(_ title: String, _ change: (Item) -> Void) -> Item {
-            let item = Item(title: title, bucket: .action)
+            let item = Item(title: title, list: .action)
             context.insert(item)
             change(item)
             return item
@@ -277,7 +334,7 @@ struct WeeklyReviewTests {
         #expect(ahead.map(\.stop.kind) == [.today, .day, .nextWeek, .month])
         #expect(
             ahead.map { $0.items.map(\.title) } == [
-                ["Starts today", "Overdue"], ["Starts Thursday"], ["Due next week"], ["Starts in four weeks less a day"],
+                ["Overdue", "Starts today"], ["Starts Thursday"], ["Due next week"], ["Starts in four weeks less a day"],
             ])
     }
 }

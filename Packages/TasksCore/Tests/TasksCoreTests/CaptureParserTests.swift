@@ -18,9 +18,12 @@ struct CaptureParserTests {
         return drafts[0]
     }
 
-    @Test func plainTextIsJustATitle() throws {
-        let draft = try one("Email Sam for the policy number")
-        #expect(draft == CaptureDraft(title: "Email Sam for the policy number"))
+    @Test(arguments: [
+        "Email Sam for the policy number", "Plant bulbs #garden", "Reply to sam@example.com @home", "Thing due:someday", "Thing !important",
+        "Thing due:", "Thing !", "Thing due:2026-02-30", "Smile every so often", "Smile every", "Smile everyone said so", "Smile every 0 days",
+    ])
+    func textThatNamesNothingKnownIsJustATitle(_ text: String) throws {
+        #expect(try one(text) == CaptureDraft(title: text))
     }
 
     @Test func eachLineIsAnItem() {
@@ -37,19 +40,9 @@ struct CaptureParserTests {
         #expect(!draft.title.contains("#"))
     }
 
-    @Test func anUnknownProjectStaysAsText() throws {
-        let draft = try one("Plant bulbs #garden")
-        #expect(draft.project == nil && draft.title == "Plant bulbs #garden")
-    }
-
     @Test func atNamesContexts() throws {
         let draft = try one("Ring the garage @calls @errands @calls")
         #expect(draft.contexts == ["Calls", "Errands"] && draft.title == "Ring the garage")
-    }
-
-    @Test func anUnknownContextAndAnEmailAddressStayAsText() throws {
-        let draft = try one("Reply to sam@example.com @home")
-        #expect(draft.contexts.isEmpty && draft.title == "Reply to sam@example.com @home")
     }
 
     @Test(arguments: [
@@ -68,12 +61,6 @@ struct CaptureParserTests {
     func scheduledDates(token: String, day: LocalDate) throws {
         let draft = try one("\(token) Dentist")
         #expect(draft.scheduledDate == day && draft.title == "Dentist")
-    }
-
-    @Test(arguments: ["due:someday", "!important", "due:", "!", "due:2026-02-30"])
-    func unreadableDatesStayAsText(_ token: String) throws {
-        let draft = try one("Thing \(token)")
-        #expect(draft.dueDate == nil && draft.scheduledDate == nil && draft.title == "Thing \(token)")
     }
 
     @Test func weekdaysCrossAMonthEnd() {
@@ -97,12 +84,6 @@ struct CaptureParserTests {
         }
         #expect(recurrence.rrule == rrule)
         #expect(draft.repeatText == phrase && draft.title == "Water the plants")
-    }
-
-    @Test(arguments: ["every so often", "every", "everyone said so", "every 0 days"])
-    func phrasesThatArentRepeatsStayAsText(_ phrase: String) throws {
-        let draft = try one("Smile \(phrase)")
-        #expect(draft.repeatRule == nil && draft.title == "Smile \(phrase)")
     }
 
     @Test func everythingTogether() throws {

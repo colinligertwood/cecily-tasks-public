@@ -22,10 +22,10 @@ extension Bucket {
     public var title: String {
         switch self {
         case .inbox: "Inbox"
-        case .action: "Actions"
+        case .action: "Tasks"
         case .waiting: "Waiting"
         case .someday: "Someday"
-        case .reference: "Reference"
+        case .reference: "Notes"
         case .trash: "Trash"
         }
     }

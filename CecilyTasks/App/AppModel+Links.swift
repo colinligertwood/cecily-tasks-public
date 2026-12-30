@@ -25,10 +25,10 @@ extension AppModel: NoteLinking {
     func open(_ link: NoteLink) {
         switch link {
         case .item(let id):
-            guard let item = try? context.fetch(FetchDescriptor<Item>(predicate: #Predicate { $0.id == id })).first, item.bucket != .trash else {
+            guard let item = try? context.fetch(FetchDescriptor<Item>(predicate: #Predicate { $0.id == id })).first, !item.isTrashed else {
                 return
             }
-            openItem = id
+            open(Opened.item(id))
         case .area(let id):
             guard (try? context.fetchCount(FetchDescriptor<Area>(predicate: #Predicate { $0.id == id }))) ?? 0 > 0 else { return }
             area = id

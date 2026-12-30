@@ -10,24 +10,22 @@ struct EventLocationTests {
     ]
     static let teams = MeetingLink(service: "Teams", url: URL(string: "https://teams.microsoft.com/l/meetup-join/abc")!)
 
+    /// A location, whether the event has a Teams link, and the location shown.
     @Test(
         arguments: [
-            ("Room 4.01", nil),
-            ("Room 4.01; Boardroom", nil),
-            ("room 4.01 ", nil),
-            ("Room 4.01; 1 Main Street, Springfield", "1 Main Street, Springfield"),
-            ("Boardroom, Level 3", "Level 3"),
-            ("Microsoft Teams Meeting", nil),
-            ("Room 4.01; Microsoft Teams Meeting", nil),
-            ("https://teams.microsoft.com/l/meetup-join/abc", nil),
-            ("Café Nero", "Café Nero"),
-            ("Zoom Meeting", "Zoom Meeting"),
-        ] as [(String, String?)])
-    func roomsAndTheMeetingAreLeftOut(_ location: String, _ expected: String?) {
-        #expect(EventLocation.shown(location, rooms: Self.rooms, meeting: Self.teams) == expected)
-    }
-
-    @Test func withNoMeetingItsServiceStays() {
-        #expect(EventLocation.shown("Microsoft Teams Meeting", rooms: [], meeting: nil) == "Microsoft Teams Meeting")
+            ("Room 4.01", true, nil),
+            ("Room 4.01; Boardroom", true, nil),
+            ("room 4.01 ", true, nil),
+            ("Room 4.01; 1 Main Street, Springfield", true, "1 Main Street, Springfield"),
+            ("Boardroom, Level 3", true, "Level 3"),
+            ("Microsoft Teams Meeting", true, nil),
+            ("Room 4.01; Microsoft Teams Meeting", true, nil),
+            ("https://teams.microsoft.com/l/meetup-join/abc", true, nil),
+            ("Café Nero", true, "Café Nero"),
+            ("Zoom Meeting", true, "Zoom Meeting"),
+            ("Microsoft Teams Meeting", false, "Microsoft Teams Meeting"),
+        ] as [(String, Bool, String?)])
+    func roomsAndTheMeetingAreLeftOut(_ location: String, hasMeeting: Bool, _ expected: String?) {
+        #expect(EventLocation.shown(location, rooms: Self.rooms, meeting: hasMeeting ? Self.teams : nil) == expected)
     }
 }

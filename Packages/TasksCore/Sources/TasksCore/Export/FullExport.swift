@@ -13,15 +13,13 @@ public enum FullExport {
     public static let formatVersion = 1
 
     public enum Failure: LocalizedError, Equatable {
-        case storeNotEmpty
         case notAnExport
         case newerVersion
         case missingFile(String)
 
         public var errorDescription: String? {
             switch self {
-            case .storeNotEmpty: "A backup can only be restored when there are no tasks, areas, or reviews yet."
-            case .notAnExport: "This folder isn’t a backup from Cecily Tasks."
+            case .notAnExport: "This folder isn't a backup from Cecily Tasks."
             case .newerVersion: "This backup was made by a newer version of Cecily Tasks."
             case .missingFile(let path): "The backup is missing \(path)."
             }
@@ -85,17 +83,34 @@ public enum FullExport {
     }
 
     /// `Attachments/<id>/<filename>` for an attachment's file, and `Attachments/<id>/<field>` for
-    /// anything else.
+    /// anything else. A filename that's the name of another of its record's files, in any case,
+    /// starts with "file " so the two don't share a path.
     private static func filePath(for object: some SyncModel, field: String) -> String {
-        let name =
-            if let attachment = object as? Attachment, field == "data" { safeFilename(attachment.filename) } else { field }
+        var name = field
+        if let attachment = object as? Attachment, field == "data" {
+            name = safeFilename(attachment.filename)
+            if Attachment.assetFields.contains(where: { $0 != field && $0.caseInsensitiveCompare(name) == .orderedSame }) {
+                name = "file " + name
+            }
+        }
         return "\(attachmentsFolder)/\(object.recordName)/\(name)"
     }
 
-    /// `name` with nothing in it that a file system would read as a folder or refuse.
+    /// The most bytes a filename made here has, under the 255 file systems allow, leaving room
+    /// for an extension added to it.
+    static let longestFilename = 240
+
+    /// `name` with nothing in it that a file system would read as a folder or refuse, shortened
+    /// before its extension when it's too long.
     public static func safeFilename(_ name: String) -> String {
         let cleaned = name.replacing(/[\/:\\\u{0}]/, with: "-").trimmingCharacters(in: .whitespaces)
-        return cleaned.isEmpty || cleaned.hasPrefix(".") ? "file" + cleaned : cleaned
+        let named = cleaned.isEmpty || cleaned.hasPrefix(".") ? "file" + cleaned : cleaned
+        guard named.utf8.count > longestFilename else { return named }
+        let dot = named.lastIndex(of: ".").map { named.distance(from: $0, to: named.endIndex) <= 16 ? $0 : named.endIndex } ?? named.endIndex
+        let ending = String(named[dot...])
+        var stem = String(named[..<dot])
+        while !stem.isEmpty, stem.utf8.count + ending.utf8.count > longestFilename { stem.removeLast() }
+        return stem + ending
     }
 
     static var encoder: JSONEncoder {
@@ -107,29 +122,77 @@ public enum FullExport {
 
     // MARK: Restoring
 
-    /// Reads an export from `folder` into `context` and saves it. Records keep their ids, dates and
-    /// `modifiedAt`. The store has to be empty but for the built-in records every store has, which
-    /// the export's copies replace.
+    /// Makes the store in `context` match the export in `folder`, and saves it: each record in the
+    /// export takes the place of the one with its record name, or is added, keeping its id, dates
+    /// and `modifiedAt`, and every record that isn't in the export is deleted, except the settings
+    /// and the built-in contexts. Nothing changes when the export can't be read whole. The
+    /// history's recorder copies every item's notes again the next time it records.
     public static func restore(from folder: URL, into context: ModelContext) throws {
-        guard try isEmpty(context) else { throw Failure.storeNotEmpty }
         let contents = try read(folder)
-        let links = SyncLinks(context: context)
-        let records = contents.records.sorted { order($0) < order($1) }
-        var objects: [(any SyncModel, Record)] = []
-        for record in records {
-            guard let type = SyncModels.byType[record.type] else { continue }
-            objects.append((object(type, record.id, links: links), record))
-        }
-        for (object, record) in objects {
+        let records = try contents.records.sorted { order($0) < order($1) }.map { record in
             var fields = record.fields
             for (field, path) in record.files {
-                let url = folder.appending(path: path)
-                guard let data = try? Data(contentsOf: url) else { throw Failure.missingFile(path) }
+                guard let data = try? Data(contentsOf: folder.appending(path: path)) else { throw Failure.missingFile(path) }
                 fields[field] = .data(data)
             }
-            apply(object, ServerRecord(id: RecordID(type: record.type, name: record.id), tag: nil, fields: fields), links: links)
+            return (record, fields)
         }
+        let kept = Set(records.map { "\($0.0.type)/\($0.0.id)" })
+        for type in SyncModels.all { try deleteRecords(of: type, except: kept, in: context) }
+        let links = SyncLinks(context: context)
+        var objects: [(any SyncModel, Record, [String: SyncValue])] = []
+        for (record, fields) in records {
+            guard let type = SyncModels.byType[record.type] else { continue }
+            objects.append((object(type, record.id, links: links), record, fields))
+        }
+        for (object, record, fields) in objects {
+            replace(object, ServerRecord(id: RecordID(type: record.type, name: record.id), tag: nil, fields: fields), links: links)
+        }
+        for state in try context.fetch(FetchDescriptor<HistoryState>()) { state.notesCopied = false }
         try context.save()
+    }
+
+    /// Deletes the records of `type` whose type and record name aren't in `kept`, except the
+    /// settings and the built-in contexts.
+    private static func deleteRecords<T: SyncModel>(of type: T.Type, except kept: Set<String>, in context: ModelContext) throws {
+        guard T.self != AppSettings.self else { return }
+        for object in try context.fetch(FetchDescriptor<T>()) where !kept.contains("\(T.recordType)/\(object.recordName)") {
+            if let builtIn = object as? Context, builtIn.isBuiltIn { continue }
+            context.delete(object)
+        }
+    }
+
+    /// How many items, areas and contexts there are: in a store, or in an export.
+    public struct Counts: Equatable, Sendable {
+        public var items: Int
+        public var areas: Int
+        public var contexts: Int
+
+        public init(items: Int, areas: Int, contexts: Int) {
+            self.items = items
+            self.areas = areas
+            self.contexts = contexts
+        }
+
+        /// "214 items, 6 areas, and 9 contexts".
+        public var description: String {
+            func count(_ number: Int, _ noun: String) -> String { "\(number) \(noun)\(number == 1 ? "" : "s")" }
+            return "\(count(items, "item")), \(count(areas, "area")), and \(count(contexts, "context"))"
+        }
+    }
+
+    /// The store's items, areas and contexts, the built-in contexts left out.
+    public static func counts(in context: ModelContext) throws -> Counts {
+        Counts(
+            items: try context.fetchCount(FetchDescriptor<Item>()), areas: try context.fetchCount(FetchDescriptor<Area>()),
+            contexts: try context.fetch(FetchDescriptor<Context>()).count { !$0.isBuiltIn })
+    }
+
+    /// The export's items, areas and contexts, the built-in contexts left out.
+    public static func counts(in contents: Contents) -> Counts {
+        func count(_ type: any SyncModel.Type) -> Int { contents.records.count { $0.type == type.recordType } }
+        let builtIn = contents.records.count { $0.type == Context.recordType && $0.fields["isBuiltIn"]?.boolValue == true }
+        return Counts(items: count(Item.self), areas: count(Area.self), contexts: count(Context.self) - builtIn)
     }
 
     /// The contents of the export in `folder`.
@@ -140,16 +203,6 @@ public enum FullExport {
         guard let contents = try? decoder.decode(Contents.self, from: data) else { throw Failure.notAnExport }
         guard contents.version <= formatVersion else { throw Failure.newerVersion }
         return contents
-    }
-
-    /// Whether the store has nothing in it but the built-in contexts and the settings.
-    public static func isEmpty(_ context: ModelContext) throws -> Bool {
-        try context.fetchCount(FetchDescriptor<Item>()) == 0
-            && context.fetchCount(FetchDescriptor<Area>()) == 0
-            && context.fetchCount(FetchDescriptor<ReviewRecord>()) == 0
-            && context.fetchCount(FetchDescriptor<Repetition>()) == 0
-            && context.fetchCount(FetchDescriptor<Attachment>()) == 0
-            && context.fetch(FetchDescriptor<Context>()).allSatisfy(\.isBuiltIn)
     }
 
     private static func order(_ record: Record) -> Int {
@@ -165,7 +218,7 @@ public enum FullExport {
         return object
     }
 
-    private static func apply<T: SyncModel>(_ object: T, _ record: ServerRecord, links: SyncLinks) {
-        object.apply(record, links)
+    private static func replace<T: SyncModel>(_ object: T, _ record: ServerRecord, links: SyncLinks) {
+        object.replace(with: record, links)
     }
 }

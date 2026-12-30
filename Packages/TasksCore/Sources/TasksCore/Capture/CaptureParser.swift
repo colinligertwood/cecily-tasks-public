@@ -6,6 +6,8 @@ public struct CaptureDraft: Hashable, Sendable {
     public var title: String
     /// The project named with `#`, as it's spelt in the store.
     public var project: String?
+    /// The meetings named with `#`, as they're spelt in the store, to raise it at.
+    public var meetings: [String] = []
     /// The contexts named with `@`, as they're spelt in the store.
     public var contexts: [String] = []
     public var dueDate: LocalDate?
@@ -19,19 +21,22 @@ public struct CaptureDraft: Hashable, Sendable {
     }
 }
 
-/// The projects and contexts a capture can name. A name matches whatever its case, and with
+/// The projects, meetings and contexts a capture can name. A name matches whatever its case, and with
 /// hyphens or underscores for spaces: `#kitchen-refit` names "Kitchen refit".
 public struct CaptureVocabulary: Sendable {
     public var projects: [String]
     public var contexts: [String]
+    public var meetings: [String]
 
-    public init(projects: [String] = [], contexts: [String] = []) {
+    public init(projects: [String] = [], contexts: [String] = [], meetings: [String] = []) {
         self.projects = projects
         self.contexts = contexts
+        self.meetings = meetings
     }
 
     func project(_ token: String) -> String? { Self.match(token, in: projects) }
     func context(_ token: String) -> String? { Self.match(token, in: contexts) }
+    func meeting(_ token: String) -> String? { Self.match(token, in: meetings) }
 
     private static func match(_ token: String, in names: [String]) -> String? {
         let key = normalized(token)
@@ -48,6 +53,7 @@ public struct CaptureVocabulary: Sendable {
 /// fill in fields and are taken out of the title:
 ///
 /// - `#project` and `@context`, when a project or context of that name exists;
+/// - `#meeting`, once or more, for a note linked to a calendar event, to raise the item there;
 /// - `due:fri`, `due:tomorrow`, `due:2026-11-06`, `due:+3d` for a due date;
 /// - `!tomorrow` and the same forms for a scheduled date;
 /// - `every day`, `every 2 weeks`, `every weekday`, `every monday` and the like for a repeat.
@@ -59,7 +65,7 @@ public enum CaptureParser {
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
             .map { parseLine($0, today: today, vocabulary: vocabulary) }
-            .filter { !$0.title.isEmpty || $0.project != nil }
+            .filter { !$0.title.isEmpty || $0.project != nil || !$0.meetings.isEmpty }
     }
 
     static func parseLine(_ line: String, today: LocalDate, vocabulary: CaptureVocabulary) -> CaptureDraft {
@@ -73,7 +79,9 @@ public enum CaptureParser {
         var kept: [String] = []
         for word in words {
             let lower = word.lowercased()
-            if word.hasPrefix("#"), draft.project == nil, let name = vocabulary.project(String(word.dropFirst())) {
+            if word.hasPrefix("#"), let name = vocabulary.meeting(String(word.dropFirst())) {
+                if !draft.meetings.contains(name) { draft.meetings.append(name) }
+            } else if word.hasPrefix("#"), draft.project == nil, let name = vocabulary.project(String(word.dropFirst())) {
                 draft.project = name
             } else if word.hasPrefix("@"), let name = vocabulary.context(String(word.dropFirst())) {
                 if !draft.contexts.contains(name) { draft.contexts.append(name) }

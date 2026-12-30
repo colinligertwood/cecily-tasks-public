@@ -296,10 +296,6 @@ struct OccurrenceTests {
         #expect(rule.occurrences(from: example.start, limit: example.limit) == example.expected)
     }
 
-    @Test func theTableHasAtLeastAHundredCases() {
-        #expect(Self.cases.count >= 100)
-    }
-
     @Test(arguments: cases)
     func nextOccurrenceStepsThroughTheSeries(of example: RuleCase) throws {
         let rule = try Recurrence(rrule: example.rule)

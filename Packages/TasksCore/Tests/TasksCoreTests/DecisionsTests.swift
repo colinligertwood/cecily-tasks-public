@@ -8,12 +8,10 @@ import Testing
 @MainActor
 struct DecisionsTests {
     static let today = LocalDate(2026, 10, 21)
-    let container: ModelContainer
     let context: ModelContext
 
     init() throws {
-        container = try TasksSchema.container(at: nil)
-        context = ModelContext(container)
+        context = try .inMemory()
     }
 
     func project(_ title: String = "Kitchen") -> Item {
@@ -21,7 +19,7 @@ struct DecisionsTests {
     }
 
     func item(_ title: String, _ bucket: Bucket = .action, in project: Item? = nil) -> Item {
-        let item = Item(title: title, bucket: bucket)
+        let item = Item(title: title, list: bucket)
         context.insert(item)
         item.parent = project
         return item
@@ -51,18 +49,6 @@ struct DecisionsTests {
         #expect(project.isActive && project.completedAt == nil)
     }
 
-    @Test func aDoneProjectMarksItsOpenItemsDone() {
-        let project = project()
-        let action = item("Measure", in: project)
-        let waiting = item("Quote", .waiting, in: project)
-        let step = item("Find the tape")
-        step.parent = action
-        project.markDone()
-        #expect([action, waiting, step].allSatisfy { $0.status == .done })
-        project.reopen()
-        #expect([project, action, waiting, step].allSatisfy { $0.status == .open })
-    }
-
     @Test func anItemIsHiddenAndShownAgain() throws {
         let project = project()
         let undo = try #require(Clarifier.hide(project, until: Self.today.adding(days: 3)))
@@ -72,28 +58,65 @@ struct DecisionsTests {
         #expect(project.hideUntil == nil)
     }
 
-    @Test func undoingADeletedProjectDoesNothing() throws {
-        let project = project()
-        let undo = try #require(Clarifier.drop(project))
-        context.delete(project)
-        try context.save()
-        #expect(!Clarifier.undo(undo, in: context))
+    /// Kitchen, with Measure under it; Garden; Paint the shed, with Order tiles under it and
+    /// Choose a colour under that; Wash the car; Two levels, with one subtask; and Deep, with
+    /// `Item.deepestSubItem` levels under it, named Level 1 and on down.
+    func tasks() throws -> [String: Item] {
+        let kitchen = project()
+        var made = ["Kitchen": kitchen, "Measure": item("Measure", in: kitchen), "Garden": project("Garden")]
+        let shed = item("Paint the shed")
+        let tiles = try #require(NewRecord.subtask(of: shed, in: context))
+        made["Paint the shed"] = shed
+        made["Order tiles"] = tiles
+        let colour = try #require(NewRecord.subtask(of: tiles, in: context))
+        made["Choose a colour"] = colour
+        made["Wash the car"] = item("Wash the car")
+        let twoLevels = item("Two levels")
+        _ = try #require(NewRecord.subtask(of: twoLevels, in: context))
+        made["Two levels"] = twoLevels
+        var below = item("Deep")
+        made["Deep"] = below
+        for level in 1...Item.deepestSubItem {
+            below = try #require(NewRecord.subtask(of: below, in: context))
+            made["Level \(level)"] = below
+        }
+        return made
     }
 
-    @Test func aTaskGoesUnderAnotherButNeverUnderItsOwnOrTooDeep() {
-        let project = project()
-        let other = self.project("Garden")
-        let action = item("Measure", in: project)
-        let deep = item("Deep")
-        var below = deep
-        for _ in 0..<Item.deepestSubItem {
-            let step = item("Step")
-            step.parent = below
-            below = step
-        }
-        #expect(Clarifier.canMake(other, aSubItemOf: project) && Clarifier.canMake(other, aSubItemOf: action))
-        #expect(!Clarifier.canMake(project, aSubItemOf: action), "not under its own subtask")
-        #expect(!Clarifier.canMake(deep, aSubItemOf: project), "its subtasks would go too deep")
+    @Test(
+        arguments: [
+            ("Garden", "Kitchen", true),
+            ("Garden", "Measure", true),
+            ("Kitchen", "Measure", false),
+            ("Paint the shed", "Paint the shed", false),
+            ("Paint the shed", "Choose a colour", false),
+            ("Order tiles", "Paint the shed", false),
+            ("Wash the car", "Order tiles", true),
+            ("Paint the shed", "Wash the car", true),
+            ("Order tiles", "Wash the car", true),
+            ("Deep", "Kitchen", false),
+            ("Two levels", "Level \(Item.deepestSubItem - 2)", true),
+            ("Two levels", "Level \(Item.deepestSubItem - 1)", false),
+        ])
+    func aTaskGoesUnderAnotherButNeverUnderItselfItsOwnOrTooDeep(task: String, under: String, can: Bool) throws {
+        let tasks = try tasks()
+        let (moving, target) = (try #require(tasks[task]), try #require(tasks[under]))
+        #expect(Clarifier.canMake(moving, aSubItemOf: target) == can)
+        let before = moving.parent
+        moving.setProject(target)
+        #expect(moving.parent === (can ? target : before))
+    }
+
+    @Test func subtasksGoNoDeeperThanTheLimit() throws {
+        let tasks = try tasks()
+        let shed = try #require(tasks["Paint the shed"])
+        let colour = try #require(tasks["Choose a colour"])
+        #expect(Clarifier.makeSubItems([shed], of: colour) == nil)
+        #expect(colour.depth == 2 && shed.subItemLevels == 2)
+        let deepest = try #require(tasks["Level \(Item.deepestSubItem)"])
+        #expect(deepest.depth == Item.deepestSubItem && NewRecord.subtask(of: deepest, in: context) == nil)
+        colour.setProject(nil)
+        #expect(colour.parent == nil && colour.project == nil)
     }
 
     @Test func placingRowsInATasksSubtasksTakesThemIn() throws {
@@ -128,31 +151,6 @@ struct DecisionsTests {
         #expect(first.parent === other && second.parent == nil && existing.parent === parent)
     }
 
-    @Test func subItemsNestButNeverUnderThemselves() throws {
-        let parent = item("Paint the shed")
-        let child = try #require(NewRecord.subtask(of: parent, in: context))
-        let grandchild = try #require(NewRecord.subtask(of: child, in: context))
-        let other = item("Wash the car")
-        #expect(!Clarifier.canMake(parent, aSubItemOf: parent), "not under itself")
-        #expect(!Clarifier.canMake(parent, aSubItemOf: grandchild), "not under its own sub-item")
-        #expect(!Clarifier.canMake(child, aSubItemOf: parent), "already under it")
-        #expect(Clarifier.canMake(other, aSubItemOf: child), "under a sub-item")
-        #expect(Clarifier.canMake(parent, aSubItemOf: other), "with sub-items of its own")
-        #expect(Clarifier.canMake(child, aSubItemOf: other), "from one item to another")
-        #expect(Clarifier.makeSubItems([parent], of: grandchild) == nil)
-        #expect(grandchild.depth == 2 && parent.subItemLevels == 2)
-    }
-
-    @Test func subItemsGoNoDeeperThanTheLimit() throws {
-        var deepest = item("Top")
-        for _ in 0..<Item.deepestSubItem { deepest = try #require(NewRecord.subtask(of: deepest, in: context)) }
-        #expect(deepest.depth == Item.deepestSubItem)
-        #expect(NewRecord.subtask(of: deepest, in: context) == nil)
-        let withOneLevel = item("Two levels")
-        _ = try #require(NewRecord.subtask(of: withOneLevel, in: context))
-        #expect(!Clarifier.canMake(withOneLevel, aSubItemOf: try #require(deepest.parent)))
-    }
-
     @Test func droppedBetweenSubItemsGoesThere() throws {
         let parent = item("Paint the shed")
         let first = try #require(NewRecord.subtask(of: parent, in: context))
@@ -182,13 +180,13 @@ struct DecisionsTests {
     @Test func rowsDroppedBetweenRowsGoBeforeTheNextItem() throws {
         let shed = item("Paint the shed")
         let brushes = try #require(NewRecord.subtask(of: shed, in: context))
-        _ = try #require(NewRecord.subtask(of: shed, in: context))
+        let sand = try #require(NewRecord.subtask(of: shed, in: context))
         let car = item("Wash the car")
-        let rows = ListRow.rows([shed, car, brushes], doneSince: nil)
-        #expect(rows.map(\.item.id) == [shed.id, brushes.id, car.id])
+        let rows = ListRow.rows([shed, car, brushes], subtasks: .nested)
+        #expect(rows.map(\.item.id) == [shed.id, brushes.id, sand.id, car.id])
         #expect(ListRow.nextItem(in: rows, at: 0) === shed)
-        #expect(ListRow.nextItem(in: rows, at: 1) === car, "a nested row is skipped")
-        #expect(ListRow.nextItem(in: rows, at: 3) == nil)
+        #expect(ListRow.nextItem(in: rows, at: 1) === car, "nested rows are skipped")
+        #expect(ListRow.nextItem(in: rows, at: 4) == nil)
     }
 
     func list(_ titles: [String]) -> [Item] {

@@ -14,7 +14,6 @@ public enum SyncValue: Hashable, Sendable {
 
     public static func int(_ value: Int) -> SyncValue { .int(Int64(value)) }
     public static func uuid(_ value: UUID?) -> SyncValue { value.map { .string($0.uuidString) } ?? .null }
-    public static func uuids(_ values: [UUID]) -> SyncValue { .strings(values.map(\.uuidString)) }
 
     public var isNull: Bool { self == .null }
 
@@ -59,7 +58,6 @@ public enum SyncValue: Hashable, Sendable {
     }
 
     public var uuidValue: UUID? { stringValue.flatMap(UUID.init(uuidString:)) }
-    public var uuidsValue: [UUID]? { stringsValue?.compactMap(UUID.init(uuidString:)) }
 }
 
 extension SyncValue: Codable {

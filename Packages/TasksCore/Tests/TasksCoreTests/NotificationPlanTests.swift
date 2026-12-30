@@ -13,16 +13,14 @@ struct NotificationPlanTests {
     }()
     static let today = LocalDate(2026, 10, 20)
     static let now = today.date(in: calendar, hour: 10)
-    let container: ModelContainer
     let context: ModelContext
 
     init() throws {
-        container = try TasksSchema.container(at: nil)
-        context = ModelContext(container)
+        context = try .inMemory()
     }
 
     func item(_ title: String, _ bucket: Bucket = .action, starts: Int? = nil, at hour: Int? = nil, due: Int? = nil, followUp: Int? = nil) -> Item {
-        let item = Item(title: title, bucket: bucket)
+        let item = Item(title: title, list: bucket)
         let day = { (days: Int) in Self.today.adding(days: days) }
         item.scheduledDate = starts.map { day($0).storedDate }
         item.scheduledTime = starts.flatMap { starts in hour.map { day(starts).date(in: Self.calendar, hour: $0, minute: 30) } }
@@ -47,32 +45,34 @@ struct NotificationPlanTests {
         #expect(planned.map(\.title) == ["Dentist", "Tax return", "Quote"])
         #expect(planned.map(\.trigger) == [.starts, .due, .followUp])
         #expect(planned.map(\.date) == [moment(1, 14, 30), moment(2, 9), moment(3, 9)])
-        #expect(planned.map(\.body) == ["Scheduled for now", "Due today", "Follow up"])
-    }
-
-    @Test func aFollowUpNamesWhoItsWaitingFor() {
-        let quote = item("Quote", .waiting, followUp: 1)
-        quote.waitingOn = "Sam"
-        #expect(plan([quote]).map(\.body) == ["Follow up with Sam"])
+        #expect(planned.map(\.body) == ["Scheduled for now", "Due today", "Follow up with Sam"])
     }
 
     @Test func anItemCanHaveSeveral() {
         #expect(plan([item("Both", starts: 1, at: 8, due: 1)]).map(\.trigger) == [.starts, .due])
     }
 
-    @Test func theTimeOfDayIsTheSettings() {
-        #expect(plan([item("Due", due: 1)], NotificationSettings(timeOfDay: 7 * 60 + 45)).map(\.date) == [moment(1, 7, 45)])
-    }
-
     @Test func aStartWithoutATimeAndAFollowUpOutOfWaitingHaveNone() {
         #expect(plan([item("Untimed", starts: 1), item("Not waiting", followUp: 1)]).isEmpty)
     }
 
-    @Test func eachSwitchTurnsItsOwnOff() {
+    /// The settings, the triggers they leave of a start at 14:30 tomorrow, a due date in two days and
+    /// a follow-up in three, and the time of day of those without a time, in minutes.
+    @Test(
+        arguments: [
+            (NotificationSettings(timeOfDay: 7 * 60 + 45), [.starts, .due, .followUp], 7 * 60 + 45),
+            (NotificationSettings(starts: false), [.due, .followUp], 9 * 60),
+            (NotificationSettings(due: false), [.starts, .followUp], 9 * 60),
+            (NotificationSettings(followUps: false), [.starts, .due], 9 * 60),
+        ] as [(NotificationSettings, [PlannedNotification.Trigger], Int)])
+    func eachSwitchTurnsItsOwnOffAndTheTimeOfDayIsTheSettings(settings: NotificationSettings, triggers: [PlannedNotification.Trigger], time: Int) {
         let items = [item("Dentist", starts: 1, at: 14), item("Tax return", due: 2), item("Quote", .waiting, followUp: 3)]
-        #expect(plan(items, NotificationSettings(starts: false)).map(\.trigger) == [.due, .followUp])
-        #expect(plan(items, NotificationSettings(due: false)).map(\.trigger) == [.starts, .followUp])
-        #expect(plan(items, NotificationSettings(followUps: false)).map(\.trigger) == [.starts, .due])
+        let planned = plan(items, settings)
+        let dates: [PlannedNotification.Trigger: Date] = [
+            .starts: moment(1, 14, 30), .due: moment(2, time / 60, time % 60), .followUp: moment(3, time / 60, time % 60),
+        ]
+        #expect(planned.map(\.trigger) == triggers)
+        #expect(planned.map(\.date) == triggers.map { dates[$0]! })
     }
 
     @Test func onlyWhatsStillToComeIsPlanned() {

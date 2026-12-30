@@ -57,8 +57,8 @@ public enum NotificationPlan {
         let hour = settings.timeOfDay / 60
         let minute = settings.timeOfDay % 60
         var planned: [PlannedNotification] = []
-        for item in items where item.status == .open && item.bucket != .trash && !item.isInGoneProject() {
-            let title = item.title.isEmpty ? "Untitled" : item.title
+        for item in items where item.status == .open && !item.isTrashed && !item.isInGoneProject() {
+            let title = item.displayTitle
             func add(_ trigger: PlannedNotification.Trigger, _ day: LocalDate, _ date: Date, _ body: String) {
                 guard date > now else { return }
                 planned.append(
@@ -73,9 +73,9 @@ public enum NotificationPlan {
             if settings.due, let day = item.day(.due) {
                 add(.due, day, day.date(in: calendar, hour: hour, minute: minute), "Due today")
             }
-            if settings.followUps, item.bucket == .waiting, let day = item.day(.followUp) {
+            if settings.followUps, item.list == .waiting, let day = item.day(.followUp) {
                 let person = (item.waitingOn ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                add(.followUp, day, day.date(in: calendar, hour: hour, minute: minute), person.isEmpty ? "Follow up" : "Follow up with \(person)")
+                add(.followUp, day, day.date(in: calendar, hour: hour, minute: minute), "Follow up with \(person)")
             }
         }
         return Array(planned.sorted { ($0.date, $0.id) < ($1.date, $1.id) }.prefix(limit))

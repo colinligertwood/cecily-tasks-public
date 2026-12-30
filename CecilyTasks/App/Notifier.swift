@@ -1,18 +1,18 @@
+import AppKit
 import Foundation
 import SwiftData
 import TasksCore
 import UserNotifications
 
-#if os(macOS)
-    import AppKit
-#endif
-
 /// Keeps the pending notifications the same as `NotificationPlan`'s: removes those no longer
-/// wanted or changed, and adds the rest. It asks for permission the first time there's something
-/// to notify. Tapping a notification opens its item, or the weekly review's starts the review.
+/// wanted or changed, and adds the rest. It asks for permission, with the icon's badge, the first
+/// time there's something to notify. Tapping a notification opens its item, or the weekly
+/// review's starts the review.
 @MainActor
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     static let shared = Notifier()
+    /// What the app asks to be allowed: notifications, their sound, and a badge on its icon.
+    static let permissions: UNAuthorizationOptions = [.alert, .sound, .badge]
 
     /// The model whose item a tapped notification opens.
     weak var model: AppModel?
@@ -53,7 +53,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     private func apply(_ planned: [PlannedNotification]) async {
         if !planned.isEmpty, await center.notificationSettings().authorizationStatus == .notDetermined {
-            _ = try? await center.requestAuthorization(options: [.alert, .sound])
+            _ = try? await center.requestAuthorization(options: Self.permissions)
         }
         let wanted = Dictionary(planned.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let existing = await center.pendingNotificationRequests()
@@ -92,10 +92,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let id = (response.notification.request.content.userInfo[Self.itemKey] as? String).flatMap(UUID.init(uuidString:))
         await MainActor.run {
-            #if os(macOS)
-                MainWindow.open()
-            #endif
-            if let id { model?.openItem = id } else { model?.startReview() }
+            MainWindow.open()
+            if let id { model?.open(Opened.item(id)) } else { model?.startReview() }
         }
     }
 }

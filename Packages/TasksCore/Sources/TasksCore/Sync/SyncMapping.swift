@@ -36,6 +36,15 @@ extension SyncModel {
         }
     }
 
+    /// Sets every field to the record's, those it doesn't have to none, and a list that otherwise
+    /// only grows to the record's alone.
+    public func replace(with record: ServerRecord, _ links: SyncLinks) {
+        for field in Self.fields {
+            field.clear?(self)
+            field.set(self, record.fields[field.name] ?? .null, links)
+        }
+    }
+
     /// A new object for an incoming record, not yet inserted. `apply` sets its fields.
     static func make(from record: ServerRecord) -> Self {
         let object = Self()
@@ -74,10 +83,13 @@ public struct SyncField<Model: SyncModel> {
     public let sample: SyncValue
     let get: (Model) -> SyncValue
     let set: (Model, SyncValue, SyncLinks) -> Void
+    /// Empties a list that only grows, so a value can take its place.
+    let clear: ((Model) -> Void)?
 
     init(
         _ name: String, target: String? = nil, isAsset: Bool = false, isLongText: Bool = false, isMerged: Bool = false,
-        sample: SyncValue, get: @escaping (Model) -> SyncValue, set: @escaping (Model, SyncValue, SyncLinks) -> Void
+        sample: SyncValue, get: @escaping (Model) -> SyncValue, set: @escaping (Model, SyncValue, SyncLinks) -> Void,
+        clear: ((Model) -> Void)? = nil
     ) {
         self.name = name
         self.sample = sample
@@ -87,6 +99,7 @@ public struct SyncField<Model: SyncModel> {
         self.isMerged = isMerged
         self.get = get
         self.set = set
+        self.clear = clear
     }
 
     static func string(_ name: String, _ path: ReferenceWritableKeyPath<Model, String>, longText: Bool = false) -> Self {
@@ -95,10 +108,17 @@ public struct SyncField<Model: SyncModel> {
             set: { object, value, _ in object[keyPath: path] = value.stringValue ?? "" })
     }
 
-    static func string(_ name: String, _ path: ReferenceWritableKeyPath<Model, String?>) -> Self {
+    static func string(_ name: String, _ path: ReferenceWritableKeyPath<Model, String?>, longText: Bool = false) -> Self {
         Self(
-            name, sample: .string("schema"), get: { $0[keyPath: path].map { .string($0) } ?? .null },
+            name, isLongText: longText, sample: .string("schema"), get: { $0[keyPath: path].map { .string($0) } ?? .null },
             set: { object, value, _ in object[keyPath: path] = value.stringValue })
+    }
+
+    /// An ID held as a value, not a reference, written as its string.
+    static func uuid(_ name: String, _ path: ReferenceWritableKeyPath<Model, UUID?>) -> Self {
+        Self(
+            name, sample: .string(UUID().uuidString), get: { $0[keyPath: path].map { .string($0.uuidString) } ?? .null },
+            set: { object, value, _ in object[keyPath: path] = value.stringValue.flatMap(UUID.init(uuidString:)) })
     }
 
     static func strings(_ name: String, _ path: ReferenceWritableKeyPath<Model, [String]>, merged: Bool = false) -> Self {
@@ -107,7 +127,7 @@ public struct SyncField<Model: SyncModel> {
             set: { object, value, _ in
                 let arriving = value.stringsValue ?? []
                 object[keyPath: path] = merged ? object[keyPath: path] + arriving.filter { !object[keyPath: path].contains($0) } : arriving
-            })
+            }, clear: merged ? { $0[keyPath: path] = [] } : nil)
     }
 
     static func int(_ name: String, _ path: ReferenceWritableKeyPath<Model, Int>) -> Self {
@@ -234,8 +254,8 @@ extension Item: SyncModel {
             .reference("parent", \.parent), .double("sortOrder", \.sortOrder),
             .string("sourceRaw", \.sourceRaw),
             .date("trashedAt", \.trashedAt), .string("trashedFromRaw", \.trashedFromRaw),
-            .bool("isSequential", \.isSequential),
-            .string("calendarEventID", \.calendarEventID),
+            .bool("isSequential", \.isSequential), .strings("promisedTo", \.promisedTo),
+            .string("calendarEventID", \.calendarEventID), .reference("fromMeeting", \.fromMeeting),
         ]
     }
     public convenience init() { self.init(title: "") }
@@ -298,6 +318,48 @@ extension Attachment: SyncModel {
     public convenience init() { self.init(filename: "") }
 }
 
+extension Raising: SyncModel {
+    public static var recordType: String { "Raising" }
+    public static var applyOrder: Int { 8 }
+    public static var idKeyPath: KeyPath<Raising, UUID> { \Raising.id }
+    public static var fields: [SyncField<Raising>] {
+        [
+            .date("createdAt", \.createdAt), .date("modifiedAt", \.modifiedAt),
+            .reference("item", \.item), .reference("meeting", \.meeting),
+            .date("raisedAt", \.raisedAt), .double("sortOrder", \.sortOrder),
+        ]
+    }
+}
+
+extension ItemDay: SyncModel {
+    public static var recordType: String { "ItemDay" }
+    public static var applyOrder: Int { 0 }
+    public static var idKeyPath: KeyPath<ItemDay, UUID> { \ItemDay.id }
+    public static var fields: [SyncField<ItemDay>] {
+        [
+            .date("createdAt", \.createdAt), .date("modifiedAt", \.modifiedAt),
+            .uuid("itemID", \.itemID), .date("day", \.day), .string("device", \.device),
+            .date("firstChangeAt", \.firstChangeAt), .date("lastChangeAt", \.lastChangeAt), .strings("changesRaw", \.changesRaw),
+            .string("title", \.title), .string("listRaw", \.listRaw), .string("areaName", \.areaName), .string("taskTitle", \.taskTitle),
+            .strings("meetings", \.meetings), .string("notes", \.notes, longText: true),
+        ]
+    }
+}
+
+extension JournalEntry: SyncModel {
+    public static var recordType: String { "JournalEntry" }
+    public static var applyOrder: Int { 0 }
+    public static var idKeyPath: KeyPath<JournalEntry, UUID> { \JournalEntry.id }
+    public static var fields: [SyncField<JournalEntry>] {
+        [
+            .date("createdAt", \.createdAt), .date("modifiedAt", \.modifiedAt),
+            .uuid("itemID", \.itemID), .string("itemTitle", \.itemTitle), .uuid("taskID", \.taskID),
+            .date("at", \.at), .date("day", \.day), .string("device", \.device), .string("kindRaw", \.kindRaw),
+            .string("text", \.text, longText: true), .strings("changesRaw", \.changesRaw), .string("valuesJSON", \.valuesJSON),
+        ]
+    }
+}
+
 extension ReviewRecord: SyncModel {
     public static var recordType: String { "ReviewRecord" }
     public static var applyOrder: Int { 0 }
@@ -323,6 +385,7 @@ extension AppSettings: SyncModel {
             .bool("notifyScheduled", \.notifyScheduled), .bool("notifyDue", \.notifyDue), .bool("notifyFollowUps", \.notifyFollowUps),
             .int("dueNotificationTime", \.dueNotificationTime),
             .strings("brainDumpPrompts", \.brainDumpPrompts),
+            .strings("requiredRaw", \.requiredRaw), .string("defaultsJSON", \.defaultsJSON),
         ]
     }
 }
@@ -330,7 +393,7 @@ extension AppSettings: SyncModel {
 public enum SyncModels {
     public static let all: [any SyncModel.Type] = [
         Area.self, Context.self, ReviewRecord.self, AppSettings.self,
-        Item.self, Repetition.self, Attachment.self,
+        Item.self, Repetition.self, Attachment.self, Raising.self, ItemDay.self, JournalEntry.self,
     ]
 
     public static let byType: [String: any SyncModel.Type] = Dictionary(uniqueKeysWithValues: all.map { ($0.recordType, $0) })

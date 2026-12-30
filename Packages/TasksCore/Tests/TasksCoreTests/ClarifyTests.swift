@@ -8,16 +8,13 @@ import Testing
 @MainActor
 struct ClarifyTests {
     static let today = LocalDate(2026, 10, 20)
-    let container: ModelContainer
     let context: ModelContext
     let calls: Context
     let kitchen: Item
 
     init() throws {
-        container = try TasksSchema.container(at: nil)
-        context = ModelContext(container)
-        try TasksSchema.seed(context)
-        calls = try #require(try context.fetch(FetchDescriptor<Context>()).first { $0.name == "Calls" })
+        context = try .inMemory(seeded: true)
+        calls = try context.context(named: "Calls")
         kitchen = context.insertProject("Kitchen refit")
         try context.save()
     }
@@ -29,11 +26,33 @@ struct ClarifyTests {
         return item
     }
 
+    @Test func movingToSomedayTakesOffScheduledAndDueDates() throws {
+        let plain = try inboxItem("Plain")
+        let task = try inboxItem("Task")
+        let subtask = try inboxItem("Subtask")
+        subtask.parent = task
+        let day = LocalDate(2026, 11, 3).storedDate
+        for item in [plain, task, subtask] {
+            item.scheduledDate = day
+            item.scheduledTime = day
+            item.dueDate = day
+        }
+        let undos = Clarifier.move([plain, task], to: .someday, today: Self.today)
+        for item in [plain, task] {
+            #expect(item.bucket == .someday && item.scheduledDate == nil && item.scheduledTime == nil && item.dueDate == nil)
+        }
+        #expect(subtask.scheduledDate == day && subtask.dueDate == day)
+        for undo in undos { Clarifier.undo(undo, in: context) }
+        for item in [plain, task] {
+            #expect(item.scheduledDate == day && item.scheduledTime == day && item.dueDate == day)
+        }
+    }
+
     @discardableResult
     func finish(_ item: Item, _ outcome: ClarifyOutcome) throws -> Clarifier.Undo {
         let undo = Clarifier.file(item, outcome, today: Self.today)
         try context.save()
-        #expect(item.bucket != .inbox, "an item leaves the Inbox")
+        #expect(item.list != .inbox, "an item leaves the Inbox")
         return undo
     }
 
@@ -51,7 +70,7 @@ struct ClarifyTests {
     func notActionable(destination: ClarifyOutcome.Destination, bucket: Bucket) throws {
         let item = try inboxItem()
         try finish(item, ClarifyOutcome(destination))
-        #expect(item.bucket == bucket && item.status == .open)
+        #expect(item.list == bucket && item.status == .open)
         #expect((item.trashedAt != nil) == (bucket == .trash))
     }
 
@@ -67,32 +86,57 @@ struct ClarifyTests {
     @Test func someoneElseMakesItWaiting() throws {
         let item = try inboxItem()
         try finish(item, outcome(.waiting(person: "Sam", followUp: LocalDate(2026, 10, 27)), title: "Get the quote from Sam"))
-        #expect(item.bucket == .waiting && item.waitingOn == "Sam")
+        #expect(item.list == .waiting && item.bucket == .action && item.waitingOn == "Sam")
         #expect(item.followUpDate.map(LocalDate.init(day:)) == LocalDate(2026, 10, 27))
     }
 
-    @Test func waitingWithNoOneYetLeavesWhoEmpty() throws {
+    @Test(
+        arguments: [
+            (ClarifyOutcome.Destination.waiting(person: "", followUp: nil), Bucket.waiting, "Sam"),
+            (.action, .action, nil),
+            (.scheduled(date: LocalDate(2026, 10, 27), time: nil), .action, nil),
+            (.someday, .someday, "Sam"),
+            (.reference, .reference, "Sam"),
+        ] as [(ClarifyOutcome.Destination, Bucket, String?)])
+    func onlyFilingInActionsTakesOffWhoItWasWaitingFor(destination: ClarifyOutcome.Destination, list: Bucket, waitingOn: String?) throws {
         let item = try inboxItem()
-        try finish(item, ClarifyOutcome(.waiting(person: "", followUp: nil)))
-        #expect(item.bucket == .waiting && item.waitingOn == nil)
+        item.waitingOn = "Sam"
+        try finish(item, ClarifyOutcome(destination))
+        #expect(item.list == list && item.waitingOn == waitingOn)
     }
 
-    @Test func aDayAndTimeMakeItScheduled() throws {
+    @Test(arguments: [
+        ClarifyOutcome.Destination.action, .someday, .reference, .waiting(person: "Sam", followUp: nil), .trash,
+    ])
+    func aSubtaskFiledInAnotherListStaysUnderItsTask(destination: ClarifyOutcome.Destination) throws {
+        let item = try inboxItem("Worktops")
+        item.parent = kitchen
+        Clarifier.file(item, ClarifyOutcome(destination), today: Self.today)
+        #expect(item.parent === kitchen)
+    }
+
+    @Test func aDoneItemFiledInReferenceStaysDone() throws {
+        let item = try inboxItem()
+        item.markDone()
+        let completed = item.completedAt
+        Clarifier.file(item, ClarifyOutcome(.reference), today: Self.today)
+        #expect(item.list == .reference && item.status == .done && item.completedAt == completed)
+    }
+
+    @Test(arguments: [14 * 60 + 30, nil] as [Int?])
+    func aDayMakesItScheduledAtItsTimeIfItHasOne(time: Int?) throws {
         let item = try inboxItem()
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Europe/London")!
-        Clarifier.file(
-            item, outcome(.scheduled(date: LocalDate(2026, 11, 3), time: 14 * 60 + 30), title: "Dentist"), today: Self.today, calendar: calendar)
+        Clarifier.file(item, outcome(.scheduled(date: LocalDate(2026, 11, 3), time: time), title: "Dentist"), today: Self.today, calendar: calendar)
         try context.save()
         #expect(item.bucket == .action && item.scheduledDate.map(LocalDate.init(day:)) == LocalDate(2026, 11, 3))
-        let time = try #require(item.scheduledTime)
-        #expect(calendar.component(.hour, from: time) == 14 && calendar.component(.minute, from: time) == 30)
-    }
-
-    @Test func aDayWithoutATime() throws {
-        let item = try inboxItem()
-        try finish(item, outcome(.scheduled(date: LocalDate(2026, 11, 1), time: nil), title: "Renew the car tax"))
-        #expect(item.scheduledDate != nil && item.scheduledTime == nil)
+        if let time {
+            let scheduled = try #require(item.scheduledTime)
+            #expect(calendar.component(.hour, from: scheduled) * 60 + calendar.component(.minute, from: scheduled) == time)
+        } else {
+            #expect(item.scheduledTime == nil)
+        }
     }
 
     @Test func otherwiseItGoesToActionsWithItsContext() throws {
@@ -209,7 +253,6 @@ struct ClarifyTests {
         let item = try inboxItem("Insurance")
         let undo = Clarifier.file(item, ClarifyOutcome(.someday), today: Self.today)
         try context.save()
-        #expect(undo.current(in: context) != nil)
         let redo = try #require(undo.current(in: context))
         Clarifier.undo(undo, in: context)
         #expect(item.bucket == .inbox)
@@ -225,11 +268,100 @@ struct ClarifyTests {
         #expect(undo.current(in: context) == nil)
     }
 
-    @Test func undoingAnItemDeletedMeanwhileDoesNothing() throws {
-        let item = try inboxItem()
-        let undo = Clarifier.file(item, ClarifyOutcome(.someday), today: Self.today)
-        context.delete(item)
+    @Test func undoKeepsWhatWasChangedSince() throws {
+        let item = try inboxItem("Insurance")
+        var outcome = ClarifyOutcome(.someday)
+        outcome.title = "Call the insurer"
+        let undo = Clarifier.file(item, outcome, today: Self.today)
         try context.save()
-        #expect(!Clarifier.undo(undo, in: context))
+        let settled = undo.settled(in: context)
+        item.body = "Policy number on the letter"
+        item.title = "Call the insurer today"
+        item.modifiedAt = .now
+        try context.save()
+        #expect(Clarifier.undo(settled, in: context))
+        #expect(item.bucket == .inbox)
+        #expect(item.body == "Policy number on the letter" && item.title == "Call the insurer today")
+    }
+
+    @Test func undoingAMoveLeavesTheOtherItemsChangesAlone() throws {
+        let first = try inboxItem("Measure")
+        let second = try inboxItem("Order tiles")
+        first.sortOrder = 1
+        second.sortOrder = 2
+        try context.save()
+        let undo = try #require(Clarifier.place([second], among: [first, second], before: first)).undo
+        try context.save()
+        let settled = undo.settled(in: context)
+        first.body = "Both walls"
+        first.trashedAt = .now
+        first.modifiedAt = .now
+        try context.save()
+        Clarifier.undo(settled, in: context)
+        #expect(second.sortOrder > first.sortOrder)
+        #expect(first.body == "Both walls" && first.trashedAt != nil)
+    }
+
+    @Test func undoLeavesARecordItDidntChange() throws {
+        let item = try inboxItem("Insurance")
+        let other = try inboxItem("Passport")
+        let undo = Clarifier.Undo([item, other], title: item.title)
+        item.bucket = .someday
+        item.modifiedAt = .now
+        try context.save()
+        let settled = undo.settled(in: context)
+        other.body = "Renew by March"
+        let otherModified = Date(timeIntervalSinceReferenceDate: 0)
+        other.modifiedAt = otherModified
+        try context.save()
+        Clarifier.undo(settled, in: context)
+        #expect(item.bucket == .inbox)
+        #expect(other.body == "Renew by March" && other.modifiedAt == otherModified)
+    }
+
+    @Test func aSettledUndoCanBeRedoneLeavingLaterChanges() throws {
+        let item = try inboxItem("Insurance")
+        let undo = Clarifier.file(item, ClarifyOutcome(.someday), today: Self.today).settled(in: context)
+        try context.save()
+        let redo = try #require(undo.current(in: context))
+        Clarifier.undo(undo, in: context)
+        try context.save()
+        let settledRedo = redo.settled(in: context)
+        item.body = "Policy number on the letter"
+        try context.save()
+        Clarifier.undo(settledRedo, in: context)
+        #expect(item.bucket == .someday && item.body == "Policy number on the letter")
+    }
+
+    @Test func undoingADecisionAboutAnItemDeletedMeanwhileDoesNothing() throws {
+        let item = try inboxItem()
+        let filed = Clarifier.file(item, ClarifyOutcome(.someday), today: Self.today)
+        let dropped = try #require(Clarifier.drop(kitchen))
+        context.delete(item)
+        context.delete(kitchen)
+        try context.save()
+        #expect(!Clarifier.undo(filed, in: context))
+        #expect(!Clarifier.undo(dropped, in: context))
+    }
+}
+
+/// Decisions undone and redone through an undo manager.
+@MainActor
+struct UndoStepsTests {
+    @Test func aDecisionIsOneStepThatUndoesAndRedoes() throws {
+        let context = try ModelContext.inMemory(seeded: true)
+        let item = Item(title: "Insurance")
+        context.insert(item)
+        try context.save()
+        let undoManager = UndoManager()
+        var saves = 0
+        let undo = Clarifier.file(item, ClarifyOutcome(.someday), today: LocalDate(2026, 11, 8))
+        try context.save()
+        UndoSteps.register([undo], named: ClarifyOutcome.Destination.someday.undoName, in: context, with: undoManager) { saves += 1 }
+        #expect(undoManager.canUndo && undoManager.undoActionName == "File in Someday")
+        undoManager.undo()
+        #expect(item.bucket == .inbox && saves == 1 && undoManager.canRedo && undoManager.redoActionName == "File in Someday")
+        undoManager.redo()
+        #expect(item.bucket == .someday && saves == 2)
     }
 }

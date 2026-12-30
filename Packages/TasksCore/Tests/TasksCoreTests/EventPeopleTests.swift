@@ -43,13 +43,4 @@ struct EventPeopleTests {
         #expect(people.you?.reply == .maybe)
         #expect(EventPeople(organizer: person("Robin", isYou: true), attendees: []).you == nil, "the organiser doesn't reply")
     }
-
-    @Test func anOccurrenceHasTheSameSelectionIDEachTime() {
-        let calendar = Calendar(identifier: .gregorian)
-        func event(_ id: String) -> CalendarEvent {
-            CalendarEvent(id: id, title: "1:1", start: .now, end: .now, isAllDay: false, calendarID: "work", reach: .always, in: calendar)
-        }
-        #expect(event("a-1").selectionID == event("a-1").selectionID)
-        #expect(event("a-1").selectionID != event("a-2").selectionID)
-    }
 }

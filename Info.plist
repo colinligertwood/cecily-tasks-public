@@ -2,15 +2,22 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>NSCameraUsageDescription</key>
-	<string>Takes photos and scans documents to attach to your tasks.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Shows your calendars' events on Agenda.</string>
 	<key>NSContactsUsageDescription</key>
 	<string>Shows the people invited to an event by the names in your contacts.</string>
-	<key>UIBackgroundModes</key>
+	<key>UTExportedTypeDeclarations</key>
 	<array>
-		<string>remote-notification</string>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Cecily Tasks Items</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.ligertwood.cecily.tasks.items</string>
+		</dict>
 	</array>
 </dict>
 </plist>

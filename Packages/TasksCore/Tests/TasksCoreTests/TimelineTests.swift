@@ -9,19 +9,17 @@ struct TimelineTests {
     /// A Monday.
     static let today = LocalDate(2026, 10, 26)
     static let monday = 2
-    let container: ModelContainer
     let context: ModelContext
 
     init() throws {
-        container = try TasksSchema.container(at: nil)
-        context = ModelContext(container)
+        context = try .inMemory()
     }
 
     func item(
         _ title: String, _ bucket: Bucket = .action, starts: Int? = nil, hour: Int? = nil, due: Int? = nil, followUp: Int? = nil,
         hiddenUntil: Int? = nil, order: Double = 0
     ) -> Item {
-        let item = Item(title: title, bucket: bucket)
+        let item = Item(title: title, list: bucket)
         let day = { (days: Int) in Self.today.adding(days: days) }
         item.scheduledDate = starts.map { day($0).storedDate }
         item.scheduledTime = starts.flatMap { starts in hour.map { day(starts).date(in: .current, hour: $0) } }
@@ -87,6 +85,21 @@ struct TimelineTests {
         #expect(first?.last.map { $0.month == month.month && $0.isLastDayOfMonth } == true)
     }
 
+    @Test func eachStopSaysWhenItsEmptyWithItsName() {
+        let stops = Timeline.layouts(today: Self.today, weekStart: Self.monday).flatMap { $0 }
+        func empty(_ kind: TimelineStop.Kind) -> [String] {
+            stops.filter { $0.kind == kind }.map { $0.empty(today: Self.today) }.map { "\($0.title) / \($0.line)" }
+        }
+        #expect(empty(.today).first == "Nothing booked / Suspiciously calm.", "a Monday")
+        #expect(empty(.later).first == "Nothing later / Fine by us.")
+        #expect(empty(.day).contains("Nothing tomorrow / Yet.") && empty(.day).contains("Nothing Wednesday / Yet."))
+        #expect(empty(.nextWeek).first == "Nothing next week / Yet.")
+        #expect(empty(.month).contains("Nothing in December / Yet."))
+        let friday = Self.today.adding(days: 4)
+        let next = Timeline.fourStops(today: friday, weekStart: Self.monday).first { $0.kind == .nextWeek }
+        #expect(next?.empty(today: friday).title == "Next week's clear")
+    }
+
     @Test func monthsCrossTheYearsEnd() {
         let months = widest(today: LocalDate(2026, 12, 14)).filter { $0.kind == .month }
         #expect(months.prefix(3).map(\.first) == [LocalDate(2026, 12, 14), LocalDate(2027, 1, 1), LocalDate(2027, 2, 1)])
@@ -95,30 +108,34 @@ struct TimelineTests {
 
     @Test func monthsFoldFirstThenTheWeeksDays() throws {
         let layouts = Timeline.layouts(today: Self.today, weekStart: Self.monday)
-        #expect(layouts.count == 2 + Timeline.mostMonths)
+        #expect(layouts.count == 7 + Timeline.mostMonths)
         #expect(layouts[0].map(\.kind) == [.today, .thisWeek, .nextWeek, .later])
         #expect(layouts[0][1].first == Self.today && layouts[0][1].last == LocalDate(2026, 11, 1))
-        #expect(layouts[1].map(\.kind) == [.today] + Array(repeating: .day, count: 6) + [.thisWeek, .nextWeek, .later])
-        for (index, layout) in layouts.enumerated().dropFirst(2) {
-            #expect(layout.filter { $0.kind == .month }.count == index - 1)
+        for days in 1...6 {
+            #expect(layouts[days].map(\.kind) == [.today] + Array(repeating: .day, count: days) + [.thisWeek, .nextWeek, .later])
+            #expect(layouts[days].filter { $0.kind == .day }.map(\.first) == (1...days).map { Self.today.adding(days: $0) }, "the nearest first")
+        }
+        for (index, layout) in layouts.enumerated().dropFirst(7) {
+            #expect(layout.filter { $0.kind == .day }.count == 6 && layout.filter { $0.kind == .month }.count == index - 6)
         }
         let saturday = Timeline.layouts(today: LocalDate(2026, 10, 31), weekStart: Self.monday)
         #expect(saturday[0].map(\.kind) == [.today, .thisWeek, .nextWeek, .later])
-        #expect(saturday[1].map(\.kind) == [.today] + Array(repeating: .day, count: 6) + [.thisWeek, .nextWeek, .later])
+        #expect(saturday[6].map(\.kind) == [.today] + Array(repeating: .day, count: 6) + [.thisWeek, .nextWeek, .later])
         let sunday = Timeline.layouts(today: LocalDate(2026, 11, 1), weekStart: Self.monday)
-        #expect(sunday[0].map(\.kind) == [.today, .nextWeek, .later] && sunday.count == 2 + Timeline.mostMonths)
-        #expect(sunday[1].map(\.kind) == [.today] + Array(repeating: .day, count: 6) + [.nextWeek, .later])
+        #expect(sunday[0].map(\.kind) == [.today, .nextWeek, .later] && sunday.count == 7 + Timeline.mostMonths)
+        #expect(sunday[1].map(\.kind) == [.today, .day, .nextWeek, .later])
+        #expect(sunday[6].map(\.kind) == [.today] + Array(repeating: .day, count: 6) + [.nextWeek, .later])
     }
 
     @Test(arguments: [LocalDate(2026, 10, 26), LocalDate(2026, 10, 31), LocalDate(2026, 11, 1), LocalDate(2026, 12, 30)])
     func everyDayHasAStopThatsNotThisWeekUnlessItsFolded(today: LocalDate) {
         for layout in Timeline.layouts(today: today, weekStart: Self.monday) {
-            let foldsTheDays = !layout.contains { $0.kind == .day }
             for offset in -30...500 {
                 let day = today.adding(days: offset)
+                let foldsTheDay = !layout.contains { $0.kind == .day && $0.first == day }
                 let stop = Timeline.stop(for: day, in: layout)
                 #expect(stop?.contains(day) == true, "\(day) in \(layout.map(\.id))")
-                #expect(stop?.kind != .thisWeek || (foldsTheDays && offset > 0), "\(day) on This Week")
+                #expect(stop?.kind != .thisWeek || (foldsTheDay && offset > 0), "\(day) on This Week")
                 if let week = layout.first(where: { $0.kind == .thisWeek }) {
                     #expect(week.contains(day) == (offset >= 0 && day <= week.last!), "\(day) in This Week")
                 }
@@ -128,46 +145,68 @@ struct TimelineTests {
 
     // MARK: Parts
 
-    @Test func todayHasTimesFirstThenTheRestThenEarlierDaysOldestFirst() {
+    @Test func todayHasTimesFirstThenTheRestWithEarlierDaysInTheListsOrder() {
         let items = [
-            item("Yesterday", starts: -1), item("Last week", starts: -7), item("Untimed", starts: 0), item("Afternoon", starts: 0, hour: 15),
-            item("Morning", starts: 0, hour: 9), item("Tomorrow", starts: 1),
+            item("Yesterday", starts: -1, order: 2), item("Last week", starts: -7, order: 0), item("Untimed", starts: 0, order: 1),
+            item("Afternoon", starts: 0, hour: 15), item("Morning", starts: 0, hour: 9), item("Tomorrow", starts: 1),
         ]
-        #expect(parts(items) == [.starts: ["Morning", "Afternoon", "Untimed", "Last week", "Yesterday"]])
+        #expect(parts(items) == [.starts: ["Morning", "Afternoon", "Last week", "Untimed", "Yesterday"]])
     }
 
-    @Test func dueAndFollowUpAreOldestFirstWithOverdueInToday() {
+    @Test func dueIsInTheListsOrderWithOverdueInTodayAndFollowUpIsOldestFirst() {
         let items = [
-            item("Today", due: 0), item("Last week", .waiting, due: -7), item("Yesterday", .inbox, due: -1), item("Tomorrow", due: 1),
-            item("Chase", .waiting, followUp: 0), item("Chase earlier", .waiting, followUp: -3),
+            item("Today", due: 0, order: 1), item("Last week", .waiting, due: -7, order: 2), item("Yesterday", .inbox, due: -1, order: 0),
+            item("Tomorrow", due: 1), item("Chase", .waiting, followUp: 0, order: 0), item("Chase earlier", .waiting, followUp: -3, order: 1),
         ]
-        #expect(parts(items) == [.due: ["Last week", "Yesterday", "Today"], .followUp: ["Chase earlier", "Chase"]])
+        #expect(parts(items) == [.due: ["Yesterday", "Today", "Last week"], .followUp: ["Chase earlier", "Chase"]])
         #expect(parts(items, in: .day, first: 1) == [.due: ["Tomorrow"]])
     }
 
-    @Test func thisWeekHasTodayAndTheWeeksDays() {
-        let items = [item("Today", starts: 0), item("Overdue", due: -2), item("Sunday", starts: 6), item("Next Monday", starts: 7)]
+    @Test(arguments: [(2, 0, ["Yesterday", "Last week", "Untimed"]), (0, 3, ["Untimed", "Yesterday", "Last week"])])
+    func aRowDroppedInTodaysToDoStaysWhereItsDropped(moving: Int, at index: Int, expected: [String]) throws {
+        let items = [item("Last week", starts: -7, order: 0), item("Untimed", starts: 0, order: 1), item("Yesterday", starts: -1, order: 2)]
+        let stop = widest().first { $0.kind == .today }!
+        func toDo() -> [Item] { Timeline.parts(of: stop, Timeline.placements(items, today: Self.today, doneSince: nil), today: Self.today).toDo }
+        let rows = ListRow.rows(toDo(), subtasks: .flat(today: Self.today, doneSince: .now))
+        _ = try #require(Clarifier.place([items[moving]], at: index, in: rows, of: [rows]))
+        #expect(toDo().map(\.title) == expected)
+    }
+
+    @Test func thisWeekHasTodayAndTheWeeksDaysInOrder() {
+        let items = [
+            item("Today", starts: 0), item("Overdue", due: -2), item("Sunday", starts: 6), item("Next Monday", starts: 7), item("Friday", starts: 4),
+            item("Friday morning", starts: 4, hour: 8), item("Due Wednesday", due: 2),
+        ]
         let placements = Timeline.placements(items, today: Self.today, doneSince: nil)
         let week = Timeline.layouts(today: Self.today, weekStart: Self.monday)[0][1]
         let parts = Timeline.parts(of: week, placements, today: Self.today)
-        #expect(parts.starts.map(\.title) == ["Today", "Sunday"] && parts.due.map(\.title) == ["Overdue"])
+        #expect(parts.starts.map(\.title) == ["Today", "Friday morning", "Friday", "Sunday"])
+        #expect(parts.due.map(\.title) == ["Overdue", "Due Wednesday"])
+        #expect(
+            parts.toDo.map(\.title) == ["Overdue", "Due Wednesday", "Today", "Friday morning", "Friday", "Sunday"], "what's due, then what starts")
     }
 
-    @Test func aLaterStopHasItsDaysInOrder() {
-        let items = [item("Sunday", starts: 6), item("Friday", starts: 4), item("Friday morning", starts: 4, hour: 8), item("Due Wednesday", due: 2)]
+    @Test func aRunOfDaysHasWhatsOnThemWithWhatsPassedOnToday() {
+        let items = [
+            item("Today", starts: 0), item("Overdue", due: -2), item("Friday", starts: 4), item("Friday morning", starts: 4, hour: 8),
+            item("Reply", .waiting, followUp: 3), item("Later", starts: 5),
+        ]
         let placements = Timeline.placements(items, today: Self.today, doneSince: nil)
-        let week = Timeline.layouts(today: Self.today, weekStart: Self.monday)[0][1]
-        let parts = Timeline.parts(of: week, placements, today: Self.today)
-        #expect(parts.starts.map(\.title) == ["Friday morning", "Friday", "Sunday"] && parts.due.map(\.title) == ["Due Wednesday"])
+        func titles(_ first: Int, _ last: Int) -> [String] {
+            let parts = Timeline.parts(on: DayRun(from: Self.today.adding(days: first), to: Self.today.adding(days: last)), placements)
+            return (parts.toDo + parts.followUp).map(\.title)
+        }
+        #expect(titles(0, 0) == ["Overdue", "Today"])
+        #expect(titles(-3, 0) == ["Overdue", "Today"])
+        #expect(titles(3, 4) == ["Friday morning", "Friday", "Reply"])
+        #expect(titles(-7, -1).isEmpty, "days that have passed have none")
     }
 
-    @Test(arguments: [Bucket.inbox, .waiting, .someday, .reference])
-    func onlyActionsStart(bucket: Bucket) {
-        #expect(parts([item("Elsewhere", bucket, starts: 0)]).isEmpty)
-    }
-
-    @Test func onlyWaitingItemsFollowUp() {
-        #expect(parts([item("Not waiting", followUp: 0)]).isEmpty)
+    /// The list, and whether it's dated to follow up rather than to start.
+    @Test(arguments: [(Bucket.inbox, false), (.waiting, false), (.someday, false), (.reference, false), (.action, true)])
+    func onlyActionsStartAndOnlyWaitingItemsFollowUp(bucket: Bucket, followsUp: Bool) {
+        let item = followsUp ? item("Elsewhere", bucket, followUp: 0) : item("Elsewhere", bucket, starts: 0)
+        #expect(parts([item]).isEmpty)
     }
 
     @Test func anItemIsOnceOnItsEarliestDate() {
@@ -184,8 +223,8 @@ struct TimelineTests {
 
     @Test func dueTodayOrEarlierIsUnderDueWhateverStartedFirst() {
         let items = [
-            item("Started earlier, due tomorrow", starts: -1, due: 1), item("Started earlier, due today", starts: -2, due: 0),
-            item("Started earlier, overdue", starts: -5, due: -1), item("Waiting, overdue", .waiting, due: -2, followUp: -4),
+            item("Started earlier, due tomorrow", starts: -1, due: 1), item("Started earlier, due today", starts: -2, due: 0, order: 2),
+            item("Started earlier, overdue", starts: -5, due: -1, order: 1), item("Waiting, overdue", .waiting, due: -2, followUp: -4),
         ]
         #expect(
             parts(items) == [
@@ -247,13 +286,6 @@ struct TimelineTests {
         }
     }
 
-    @Test func theStopsWithSomethingAreFilled() {
-        let placements = Timeline.placements([item("Friday", starts: 4), item("Overdue", due: -2)], today: Self.today, doneSince: nil)
-        let layout = Timeline.layouts(today: Self.today, weekStart: Self.monday)[1]
-        let filled = Timeline.filled(layout, placements)
-        #expect(filled == Set(layout.filter { [.today, .thisWeek].contains($0.kind) || $0.first == Self.today.adding(days: 4) }))
-    }
-
     @Test(arguments: ["Europe/London", "America/New_York", "Australia/Sydney"])
     func whatStartsTomorrowComesInAtTheDaysStartAndNotBefore(zone: String) {
         var calendar = Calendar(identifier: .gregorian)
@@ -270,5 +302,33 @@ struct TimelineTests {
                 #expect((stop?.kind == .today) == expected, "\(zone) \(changeDay) \(moment)")
             }
         }
+    }
+
+    @Test(arguments: [LocalDate(2026, 11, 2), LocalDate(2026, 11, 4), LocalDate(2026, 11, 7)])
+    func fourStopsEveryDayOfTheWeek(today: LocalDate) {
+        let stops = Timeline.fourStops(today: today, weekStart: 1)
+        #expect(stops.map(\.kind) == [.today, .thisWeek, .nextWeek, .later])
+        #expect(stops[1].first == today)
+        #expect(stops[1].last == LocalDate(2026, 11, 7))
+    }
+
+    @Test func progressCountsWhatsDoneAndToDoToday() {
+        let day = Self.today.date(in: .current)
+        func done(_ item: Item, at hour: Double) -> Item {
+            item.status = .done
+            item.completedAt = day.addingTimeInterval(hour * 3600)
+            return item
+        }
+        let items = [
+            item("Open", starts: 0), item("Overdue", due: -2), item("Tomorrow", starts: 1), item("Someone else's", .waiting, followUp: 0),
+            done(item("Done today", starts: 0), at: 9), done(item("From last week", due: -4), at: 10),
+            done(item("Done yesterday", starts: -1), at: -9),
+        ]
+        let placements = Timeline.placements(items, today: Self.today, doneSince: day)
+        let progress = Timeline.progress(placements, today: Self.today)
+        #expect(progress.done == 2)
+        #expect(progress.count == 4)
+        #expect(Timeline.progressWords(done: 2, of: 4) == "2 of 4 done")
+        #expect(Timeline.progress([], today: Self.today) == (0, 0))
     }
 }

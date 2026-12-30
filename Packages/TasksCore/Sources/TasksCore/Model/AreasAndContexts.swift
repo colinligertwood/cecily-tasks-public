@@ -62,3 +62,32 @@ extension Context {
         modelContext?.delete(self)
     }
 }
+
+extension NewRecord {
+    /// Puts `items` in the area named `name`: the one with that name, in any case, or a new one
+    /// after the others. The undo puts the items back and deletes an area that was made. Nil for a
+    /// blank name or no items.
+    @MainActor
+    public static func area(named name: String, for items: [Item], in context: ModelContext, at now: Date = .now) -> Clarifier.Undo? {
+        guard let first = items.first, let name = trimmed(name) else { return nil }
+        let before = Clarifier.Undo(items, title: first.title)
+        let existing = try? context.fetch(FetchDescriptor<Area>()).first { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }
+        guard let area = existing ?? area(named: name, in: context) else { return nil }
+        for item in items { item.setArea(area, at: now) }
+        return Clarifier.Undo(before: before.before, made: existing == nil ? [area.recordID] : [], title: first.title)
+    }
+
+    /// Gives `items` the context named `name`: the one with that name, in any case, shown if it was
+    /// hidden, or a new one after the others. The undo puts them back and deletes a context that
+    /// was made. Nil for a blank name or no items.
+    @MainActor
+    public static func context(named name: String, for items: [Item], in context: ModelContext, at now: Date = .now) -> Clarifier.Undo? {
+        guard let first = items.first, let name = trimmed(name) else { return nil }
+        let existing = try? context.fetch(FetchDescriptor<Context>()).first { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }
+        let before = Clarifier.Undo(items + [existing].compactMap { $0 }, title: first.title)
+        guard let given = existing ?? self.context(named: name, in: context) else { return nil }
+        given.setHidden(false, at: now)
+        for item in items { item.setContext(given, true, at: now) }
+        return Clarifier.Undo(before: before.before, made: existing == nil ? [given.recordID] : [], title: first.title)
+    }
+}

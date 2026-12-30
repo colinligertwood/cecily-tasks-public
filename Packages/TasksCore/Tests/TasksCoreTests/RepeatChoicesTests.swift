@@ -207,23 +207,11 @@ struct RepeatChangesTests {
     let context: ModelContext
 
     init() throws {
-        context = ModelContext(try TasksSchema.container(at: nil))
-        try TasksSchema.seed(context)
+        context = try .inMemory()
     }
 
     func repeating(_ rrule: String, scheduled: LocalDate?, due: LocalDate? = nil) throws -> Item {
-        let item = Item(title: "Bins out", bucket: .action)
-        item.scheduledDate = scheduled?.storedDate
-        item.dueDate = due?.storedDate
-        context.insert(item)
-        item.setRepeat(RepeatRule(.schedule(try Recurrence(rrule: rrule))), text: "every week", in: context)
-        try context.save()
-        return item
-    }
-
-    func copy(of item: Item) throws -> Item? {
-        let id = item.nextCopyID
-        return try context.fetch(FetchDescriptor<Item>(predicate: #Predicate { $0.id == id })).first
+        try context.insertRepeating("Bins out", RepeatRule(.schedule(try Recurrence(rrule: rrule))), scheduled: scheduled, due: due)
     }
 
     @Test func movingThisOneKeepsTheCopiesAfterItOnTheirDay() throws {
@@ -232,7 +220,7 @@ struct RepeatChangesTests {
         let item = try repeating("FREQ=WEEKLY", scheduled: LocalDate(2026, 10, 26))
         item.setDay(LocalDate(2026, 10, 28), for: .scheduled)
         _ = Clarifier.toggleDone([item], today: LocalDate(2026, 10, 28), in: context)
-        #expect(try copy(of: item)?.day(.scheduled) == LocalDate(2026, 11, 2))
+        #expect(try context.copy(of: item)?.day(.scheduled) == LocalDate(2026, 11, 2))
     }
 
     @Test func startingOnAnotherDayMovesThisOneOnly() throws {
@@ -241,24 +229,24 @@ struct RepeatChangesTests {
         let item = try repeating("FREQ=MONTHLY", scheduled: LocalDate(2026, 10, 26))
         item.start(on: LocalDate(2026, 10, 28), in: .current)
         _ = Clarifier.toggleDone([item], today: LocalDate(2026, 10, 28), in: context)
-        #expect(try copy(of: item)?.day(.scheduled) == LocalDate(2026, 11, 26))
+        #expect(try context.copy(of: item)?.day(.scheduled) == LocalDate(2026, 11, 26))
     }
 
     @Test func skippingDropsThisOneAndMakesTheNext() throws {
         // Every Tuesday from 20 October, skipped on Wednesday 21: the next is 27 October.
         let item = try repeating("FREQ=WEEKLY;BYDAY=TU", scheduled: LocalDate(2026, 10, 20))
         let undo = try #require(RepeatCopies.skip([item], today: LocalDate(2026, 10, 21), in: context))
-        let next = try #require(try copy(of: item))
+        let next = try #require(try context.copy(of: item))
         #expect(item.status == .dropped && item.completedAt == nil)
         #expect(next.status == .open && next.day(.scheduled) == LocalDate(2026, 10, 27) && next.repeatRule != nil)
 
         Clarifier.undo(undo, in: context)
         #expect(item.status == .open && item.repeatRule != nil)
-        #expect(try copy(of: item) == nil)
+        #expect(try context.copy(of: item) == nil)
     }
 
     @Test func skippingSomethingThatDoesntRepeatDoesNothing() {
-        let item = Item(title: "Once", bucket: .action)
+        let item = Item(title: "Once", list: .action)
         context.insert(item)
         #expect(RepeatCopies.skip([item], today: LocalDate(2026, 10, 21), in: context) == nil)
         #expect(item.status == .open)
@@ -273,7 +261,7 @@ struct RepeatChangesTests {
         #expect(item.day(.scheduled) == LocalDate(2026, 10, 23) && item.day(.due) == LocalDate(2026, 10, 26))
         #expect(item.repeatRule?.rule == friday && item.repeatRule?.naturalText == "every friday")
         _ = Clarifier.toggleDone([item], today: LocalDate(2026, 10, 23), in: context)
-        #expect(try copy(of: item)?.day(.scheduled) == LocalDate(2026, 10, 30))
+        #expect(try context.copy(of: item)?.day(.scheduled) == LocalDate(2026, 10, 30))
     }
 
     @Test func changingThisOneKeepsTheRule() throws {
@@ -285,7 +273,7 @@ struct RepeatChangesTests {
         #expect(item.day(.scheduled) == LocalDate(2026, 10, 23))
         #expect(item.repeatRule?.naturalText == "every week")
         _ = Clarifier.toggleDone([item], today: LocalDate(2026, 10, 23), in: context)
-        #expect(try copy(of: item)?.day(.scheduled) == LocalDate(2026, 10, 27))
+        #expect(try context.copy(of: item)?.day(.scheduled) == LocalDate(2026, 10, 27))
     }
 
     @Test func changingAnUndatedItemSchedulesIt() throws {

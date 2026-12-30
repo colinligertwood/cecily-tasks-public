@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import Testing
 
 @testable import TasksCore
@@ -69,5 +70,22 @@ struct StoreFolderTests {
         #expect(try read(folder.appending(path: "Tasks.store-wal")) == "wal")
         #expect(try read(folder.appending(path: "Tasks.store")) == "store")
         #expect(try names(in: folder.deletingLastPathComponent()) == ["Cecily Tasks"])
+    }
+
+    @MainActor @Test func openingANewStoreMakesItsFolderAndSeedsIt() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let container = try TasksSchema.open(in: folder)
+        #expect(FileManager.default.fileExists(atPath: folder.appending(path: StoreFolder.storeName).path))
+        #expect(try container.mainContext.fetchCount(FetchDescriptor<AppSettings>()) == 1)
+    }
+
+    @Test func aStoreThatCannotBeReadSaysSo() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = folder.appending(path: StoreFolder.storeName)
+        try write("store", to: store)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: store.path)
+        let error = #expect(throws: CocoaError.self) { try TasksSchema.open(in: folder) }
+        #expect(error?.code == .fileReadNoPermission)
+        #expect(error?.localizedDescription.contains(StoreFolder.storeName) == true)
     }
 }

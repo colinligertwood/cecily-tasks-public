@@ -83,7 +83,8 @@ public struct SharedItem: Sendable {
         return (text.isEmpty ? "" : text + "\n\n") + "<\(link.absoluteString)>"
     }
 
-    /// Inserts it into the Inbox, with its notes, without saving.
+    /// Inserts it into the Inbox, with its notes and the defaults Settings gives new items
+    /// (`RequiredDetails`), without saving.
     @discardableResult
     public func add(to context: ModelContext) -> Item {
         let item = Item(title: title, bucket: .inbox)
@@ -91,6 +92,7 @@ public struct SharedItem: Sendable {
         item.sortOrder = NewRecord.topOrder(in: context)
         item.source = .share
         context.insert(item)
+        RequiredDetails.current(in: context).applyDefaults(to: item, at: item.modifiedAt)
         if let file {
             let attachment = Attachment(filename: file.name, contentType: file.contentType, data: file.data)
             context.insert(attachment)

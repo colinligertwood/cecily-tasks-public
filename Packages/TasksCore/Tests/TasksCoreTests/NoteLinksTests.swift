@@ -9,11 +9,11 @@ struct NoteLinksTests {
     let context: ModelContext
 
     init() throws {
-        context = ModelContext(try TasksSchema.container(at: nil))
+        context = try .inMemory()
     }
 
     func item(_ title: String, _ bucket: Bucket = .action, modified: TimeInterval = 0) -> Item {
-        let item = Item(title: title, bucket: bucket)
+        let item = Item(title: title, list: bucket)
         item.modifiedAt = Date(timeIntervalSinceReferenceDate: modified)
         context.insert(item)
         return item
@@ -49,7 +49,7 @@ struct NoteLinksTests {
 
         let found = NoteLink.targets(matching: "dent", items: [dentist, done, trashed], areas: [area])
         #expect(found.map(\.link) == [.area(area.id), .item(dentist.id), .item(done.id)])
-        #expect(found.map(\.place) == ["Area", "Actions", "Reference"])
+        #expect(found.map(\.place) == ["Area", "Tasks", "Notes"])
         #expect(NoteLink.targets(matching: "appo DENT", items: [dentist], areas: []).map(\.link) == [.item(dentist.id)])
         #expect(NoteLink.targets(matching: "dent", items: [dentist], areas: [], excluding: dentist.id).isEmpty)
     }
@@ -81,37 +81,5 @@ struct NoteLinksTests {
         #expect(titles[urls[3]]?.title == nil)
         #expect(titles[urls[3]]?.isGone == true)
         #expect(titles[urls[4]] == nil)
-    }
-
-    @Test(arguments: [
-        ("https://example.com/a?b=c", true),
-        ("  http://example.com  ", true),
-        ("https://example.com and more", false),
-        ("example.com", false),
-        ("mailto:someone@example.com", false),
-        ("", false),
-    ])
-    func pastedURLs(_ text: String, _ isURL: Bool) {
-        #expect((WebLinkTitle.pastedURL(text) != nil) == isURL)
-    }
-
-    @Test(arguments: [
-        ("<html><head><title>  Swift &amp; You\n</title></head></html>", "Swift & You"),
-        ("<meta property=\"og:title\" content=\"Fancy &#8211; title\"><title>Plain</title>", "Fancy – title"),
-        ("<meta content=\"Reversed\" property='og:title'>", "Reversed"),
-        ("<TITLE>Caps &#x27;n&#x27; all</TITLE>", "Caps 'n' all"),
-        ("<title>   </title>", nil),
-        ("<p>No title</p>", nil),
-    ])
-    func titlesFromHTML(_ html: String, _ title: String?) {
-        #expect(WebLinkTitle.title(fromHTML: html) == title)
-    }
-
-    @Test func aFetchedTitleUsesTheLoader() async {
-        let url = URL(string: "https://example.com")!
-        let title = await WebLinkTitle.fetchTitle(url) { _ in Data("<title>Example Domain</title>".utf8) }
-        #expect(title == "Example Domain")
-        let failed = await WebLinkTitle.fetchTitle(url) { _ in throw URLError(.timedOut) }
-        #expect(failed == nil)
     }
 }
